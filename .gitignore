@@ -6,7 +6,9 @@
 
 # Next.js build output
 /.next/
+/frontend/.next/
 /out/
+/frontend/out/
 /build
 /dist
 

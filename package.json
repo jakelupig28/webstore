@@ -2,13 +2,20 @@
   "name": "laro-sports",
   "version": "1.0.0",
   "private": true,
+  "workspaces": [
+    "frontend"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
+    "dev": "npm --workspace=frontend run dev",
+    "build": "npm --workspace=frontend run build",
+    "start": "npm --workspace=frontend run start",
+    "lint": "npm --workspace=frontend run lint",
+    "db:test-turso": "node backend/scripts/test-turso.mjs",
+    "auth:test-supabase": "node backend/scripts/test-supabase.mjs"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "@supabase/supabase-js": "^2.49.1",
     "docx": "^9.15.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",

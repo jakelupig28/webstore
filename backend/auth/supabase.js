@@ -1,0 +1,110 @@
+import { createClient } from '@supabase/supabase-js';
+
+let supabaseServerClient = null;
+
+function cleanSupabaseUrl(rawUrl) {
+  return String(rawUrl || '')
+    .trim()
+    .replace(/\/rest\/v1\/?$/i, '')
+    .replace(/\/+$/, '');
+}
+
+export function isSupabaseConfigured() {
+  const url = cleanSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+  return Boolean(
+    url &&
+    anonKey &&
+    !url.includes('your-project-ref') &&
+    !anonKey.includes('your_supabase')
+  );
+}
+
+export function getSupabaseClient() {
+  if (!isSupabaseConfigured()) return null;
+  if (!supabaseServerClient) {
+    supabaseServerClient = createClient(
+      cleanSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL),
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false
+        }
+      }
+    );
+  }
+  return supabaseServerClient;
+}
+
+export function getSupabaseAdminClient() {
+  const url = cleanSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!url || !serviceKey || url.includes('your-project-ref') || serviceKey.includes('your_supabase')) {
+    return null;
+  }
+  return createClient(url, serviceKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false
+    }
+  });
+}
+
+export async function signUpWithSupabase({ email, password, metadata = {} }) {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { skipped: true };
+
+  const { data, error } = await supabase.auth.signUp({
+    email: String(email || '').trim().toLowerCase(),
+    password,
+    options: {
+      data: metadata
+    }
+  });
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  return { user: data.user, session: data.session };
+}
+
+export async function signInWithSupabase({ email, password }) {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { skipped: true };
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: String(email || '').trim().toLowerCase(),
+    password
+  });
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  return { user: data.user, session: data.session };
+}
+
+export async function sendPasswordResetWithSupabase(email, redirectTo) {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { skipped: true };
+
+  const { error } = await supabase.auth.resetPasswordForEmail(
+    String(email || '').trim().toLowerCase(),
+    redirectTo ? { redirectTo } : undefined
+  );
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  return { success: true };
+}
+
+export function getSupabaseAuthStatus() {
+  return {
+    configured: isSupabaseConfigured(),
+    provider: isSupabaseConfigured() ? 'Supabase Auth' : 'Local Session Auth'
+  };
+}
