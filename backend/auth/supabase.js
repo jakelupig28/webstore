@@ -108,3 +108,33 @@ export function getSupabaseAuthStatus() {
     provider: isSupabaseConfigured() ? 'Supabase Auth' : 'Local Session Auth'
   };
 }
+
+export async function syncSupabaseUserProfile({ email, password = null, metadata = {} }) {
+  const admin = getSupabaseAdminClient();
+  if (!admin || !email) return { skipped: true };
+
+  try {
+    const { data, error } = await admin.auth.admin.listUsers({ perPage: 200 });
+    if (error || !data?.users) return { skipped: true };
+    const matched = data.users.find(
+      (u) => String(u.email || '').toLowerCase() === String(email).trim().toLowerCase()
+    );
+    if (!matched) return { skipped: true };
+
+    const updatePayload = {
+      user_metadata: {
+        ...(matched.user_metadata || {}),
+        ...metadata
+      }
+    };
+    if (password) {
+      updatePayload.password = password;
+    }
+
+    const { error: updateErr } = await admin.auth.admin.updateUserById(matched.id, updatePayload);
+    if (updateErr) return { error: updateErr.message };
+    return { synced: true };
+  } catch (err) {
+    return { error: err?.message || 'Supabase profile sync skipped' };
+  }
+}

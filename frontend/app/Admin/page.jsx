@@ -6,6 +6,7 @@ import { useStore } from '../../context/StoreContext';
 import { VideoBackground } from '../../components/VideoBackground';
 import { Loader } from '../../components/Loader';
 import { CustomDropdown } from '../../components/CustomDropdown';
+import { PasswordInput } from '../../components/PasswordInput';
 import {
   exportSalesReportXLSX,
   exportSalesReportPDF,
@@ -27,6 +28,9 @@ export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState('orders');
   const [orders, setOrders] = useState([]);
   const [users, setUsers] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditCategoryFilter, setAuditCategoryFilter] = useState('all');
+  const [auditSearch, setAuditSearch] = useState('');
   const [loading, setLoading] = useState(true);
 
   // Order Filters & Search with Date Filter Icon Popover
@@ -67,16 +71,19 @@ export default function AdminDashboardPage() {
   const loadAdminData = async () => {
     setLoading(true);
     try {
-      const [ordersRes, usersRes] = await Promise.all([
+      const [ordersRes, usersRes, logsRes] = await Promise.all([
         fetch('/api/orders?role=admin', { cache: 'no-store' }),
         fetch('/api/admin/users', { cache: 'no-store' }),
+        fetch('/api/admin/audit-logs?limit=250', { cache: 'no-store' }),
         refreshProducts()
       ]);
       const ordersData = await ordersRes.json();
       const usersData = await usersRes.json();
+      const logsData = await logsRes.json();
 
       if (Array.isArray(ordersData.orders)) setOrders(ordersData.orders);
       if (Array.isArray(usersData.users)) setUsers(usersData.users);
+      if (Array.isArray(logsData.logs)) setAuditLogs(logsData.logs);
     } catch (err) {
       console.error('Admin load error:', err);
     } finally {
@@ -819,7 +826,8 @@ export default function AdminDashboardPage() {
               {[
                 { id: 'orders', label: `ORDERS MANAGEMENT (${orders.length})` },
                 { id: 'products', label: `SHOP INVENTORY & STOCK (${products?.length || 0})` },
-                { id: 'users', label: `USERS & ROLES (${users.length})` }
+                { id: 'users', label: `USERS & ROLES (${users.length})` },
+                { id: 'audit', label: `AUDIT LOGS (${auditLogs.length})` }
               ].map((tab) => {
                 const active = activeTab === tab.id;
                 return (
@@ -2425,22 +2433,29 @@ export default function AdminDashboardPage() {
                         boxSizing: 'border-box'
                       }}
                     />
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
+                      minLength={8}
+                      height="38px"
                       value={newUserPassword}
                       onChange={(e) => setNewUserPassword(e.target.value)}
-                      placeholder="Password (min. 6 chars)"
-                      style={{
-                        width: '100%',
-                        padding: '10px 12px',
-                        background: 'rgba(255,255,255,0.06)',
-                        border: '1px solid rgba(255,255,255,0.2)',
-                        borderRadius: '6px',
-                        color: '#ffffff',
-                        fontSize: '12px',
-                        boxSizing: 'border-box'
-                      }}
+                      placeholder="Password (min. 8 chars)"
+                      autoComplete="new-password"
+                      status={
+                        !newUserPassword
+                          ? 'neutral'
+                          : newUserPassword.length < 8
+                            ? 'invalid'
+                            : 'valid'
+                      }
+                      helperText={
+                        !newUserPassword
+                          ? ''
+                          : newUserPassword.length < 8
+                            ? `Min. 8 chars (${newUserPassword.length}/8)`
+                            : 'Valid length (8+ chars)'
+                      }
+                      style={{ fontSize: '12px' }}
                     />
                     <div style={{ display: 'flex', gap: '8px' }}>
                       {['customer', 'admin'].map((r) => (
@@ -2490,6 +2505,296 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
             )}
+
+            {/* TAB 4: REAL-TIME AUDIT LOGS */}
+            {activeTab === 'audit' && (() => {
+              const filteredAuditLogs = auditLogs.filter((log) => {
+                if (
+                  auditCategoryFilter !== 'all' &&
+                  String(log.category || '').toLowerCase() !== auditCategoryFilter
+                ) {
+                  return false;
+                }
+                if (auditSearch.trim()) {
+                  const q = auditSearch.trim().toLowerCase();
+                  return (
+                    String(log.actor_name || '').toLowerCase().includes(q) ||
+                    String(log.actor_email || '').toLowerCase().includes(q) ||
+                    String(log.action || '').toLowerCase().includes(q) ||
+                    String(log.target || '').toLowerCase().includes(q) ||
+                    String(log.details || '').toLowerCase().includes(q)
+                  );
+                }
+                return true;
+              });
+
+              const categoryStyle = (cat) => {
+                switch (String(cat || '').toLowerCase()) {
+                  case 'auth':
+                    return { bg: 'rgba(59, 130, 246, 0.16)', color: '#93c5fd', border: 'rgba(59, 130, 246, 0.35)' };
+                  case 'profile':
+                    return { bg: 'rgba(6, 182, 212, 0.16)', color: '#67e8f9', border: 'rgba(6, 182, 212, 0.35)' };
+                  case 'orders':
+                    return { bg: 'rgba(245, 158, 11, 0.16)', color: '#fcd34d', border: 'rgba(245, 158, 11, 0.35)' };
+                  case 'inventory':
+                    return { bg: 'rgba(168, 85, 247, 0.16)', color: '#d8b4fe', border: 'rgba(168, 85, 247, 0.35)' };
+                  case 'users':
+                    return { bg: 'rgba(34, 197, 94, 0.16)', color: '#86efac', border: 'rgba(34, 197, 94, 0.35)' };
+                  default:
+                    return { bg: 'rgba(255, 255, 255, 0.1)', color: '#e5e7eb', border: 'rgba(255, 255, 255, 0.2)' };
+                }
+              };
+
+              const authProfileCount = auditLogs.filter((l) =>
+                ['auth', 'profile'].includes(String(l.category || '').toLowerCase())
+              ).length;
+              const orderEventsCount = auditLogs.filter(
+                (l) => String(l.category || '').toLowerCase() === 'orders'
+              ).length;
+              const invUserEventsCount = auditLogs.filter((l) =>
+                ['inventory', 'users'].includes(String(l.category || '').toLowerCase())
+              ).length;
+
+              return (
+                <div
+                  style={{
+                    background: 'rgba(10, 10, 12, 0.84)',
+                    backdropFilter: 'blur(22px)',
+                    border: '1px solid rgba(255,255,255,0.16)',
+                    borderRadius: '12px',
+                    padding: '20px 24px'
+                  }}
+                >
+                  {/* Audit Summary Strip */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                      gap: '12px',
+                      marginBottom: '18px'
+                    }}
+                  >
+                    {[
+                      { label: 'TOTAL LOGGED EVENTS', value: auditLogs.length, color: '#ffffff' },
+                      { label: 'AUTH & PROFILE', value: authProfileCount, color: '#67e8f9' },
+                      { label: 'ORDER ACTIVITY', value: orderEventsCount, color: '#fcd34d' },
+                      { label: 'INVENTORY & ROLES', value: invUserEventsCount, color: '#d8b4fe' }
+                    ].map((s) => (
+                      <div
+                        key={s.label}
+                        style={{
+                          background: 'rgba(255,255,255,0.03)',
+                          border: '1px solid rgba(255,255,255,0.1)',
+                          borderRadius: '8px',
+                          padding: '12px 14px'
+                        }}
+                      >
+                        <div style={{ fontSize: '9.5px', letterSpacing: '1.4px', color: 'rgba(255,255,255,0.5)' }}>
+                          {s.label}
+                        </div>
+                        <div style={{ fontSize: '20px', fontWeight: 800, color: s.color, marginTop: '4px' }}>
+                          {s.value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Audit Controls Bar */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      marginBottom: '16px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <CustomDropdown
+                        size="sm"
+                        value={auditCategoryFilter}
+                        onChange={(val) => setAuditCategoryFilter(val)}
+                        options={[
+                          { value: 'all', label: 'All Categories', dotColor: '#ffffff' },
+                          { value: 'auth', label: 'Authentication', dotColor: '#60a5fa' },
+                          { value: 'profile', label: 'Profile Changes', dotColor: '#22d3ee' },
+                          { value: 'orders', label: 'Orders', dotColor: '#f59e0b' },
+                          { value: 'inventory', label: 'Inventory & Stock', dotColor: '#c084fc' },
+                          { value: 'users', label: 'Users & Roles', dotColor: '#4ade80' }
+                        ]}
+                        style={{
+                          background: '#121215',
+                          height: '36px',
+                          minWidth: '175px'
+                        }}
+                      />
+
+                      <input
+                        type="text"
+                        value={auditSearch}
+                        onChange={(e) => setAuditSearch(e.target.value)}
+                        placeholder="Search user, action, order ref, or details..."
+                        style={{
+                          width: '290px',
+                          height: '36px',
+                          padding: '0 12px',
+                          background: 'rgba(255,255,255,0.06)',
+                          border: '1px solid rgba(255,255,255,0.2)',
+                          borderRadius: '6px',
+                          color: '#ffffff',
+                          fontSize: '12px',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={loadAdminData}
+                      style={{
+                        padding: '8px 14px',
+                        background: 'rgba(255,255,255,0.08)',
+                        color: '#ffffff',
+                        border: '1px solid rgba(255,255,255,0.22)',
+                        borderRadius: '6px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        letterSpacing: '1px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      REFRESH LOGS
+                    </button>
+                  </div>
+
+                  {/* Audit Logs Table */}
+                  {filteredAuditLogs.length === 0 ? (
+                    <div
+                      style={{
+                        padding: '44px 16px',
+                        textAlign: 'center',
+                        color: 'rgba(255,255,255,0.55)',
+                        fontSize: '13px',
+                        border: '1px dashed rgba(255,255,255,0.14)',
+                        borderRadius: '8px'
+                      }}
+                    >
+                      No audit events match your current filter. Actions like logins, profile edits, orders, and stock changes are recorded automatically here.
+                    </div>
+                  ) : (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                        <thead>
+                          <tr
+                            style={{
+                              borderBottom: '1px solid rgba(255,255,255,0.14)',
+                              color: 'rgba(255,255,255,0.55)',
+                              fontSize: '10px',
+                              letterSpacing: '1.2px',
+                              textAlign: 'left'
+                            }}
+                          >
+                            <th style={{ padding: '10px 8px' }}>TIMESTAMP</th>
+                            <th style={{ padding: '10px 8px' }}>CATEGORY</th>
+                            <th style={{ padding: '10px 8px' }}>ACTION</th>
+                            <th style={{ padding: '10px 8px' }}>ACTOR</th>
+                            <th style={{ padding: '10px 8px' }}>TARGET &amp; DETAILS</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredAuditLogs.map((log) => {
+                            const cs = categoryStyle(log.category);
+                            return (
+                              <tr
+                                key={log.id}
+                                style={{
+                                  borderBottom: '1px solid rgba(255,255,255,0.07)',
+                                  verticalAlign: 'top'
+                                }}
+                              >
+                                <td
+                                  style={{
+                                    padding: '11px 8px',
+                                    color: 'rgba(255,255,255,0.55)',
+                                    whiteSpace: 'nowrap',
+                                    fontSize: '11px'
+                                  }}
+                                >
+                                  {log.created_at
+                                    ? new Date(log.created_at).toLocaleString()
+                                    : '—'}
+                                </td>
+                                <td style={{ padding: '11px 8px', whiteSpace: 'nowrap' }}>
+                                  <span
+                                    style={{
+                                      display: 'inline-block',
+                                      padding: '3px 8px',
+                                      borderRadius: '4px',
+                                      background: cs.bg,
+                                      color: cs.color,
+                                      border: `1px solid ${cs.border}`,
+                                      fontSize: '10px',
+                                      fontWeight: 800,
+                                      letterSpacing: '0.8px',
+                                      textTransform: 'uppercase'
+                                    }}
+                                  >
+                                    {log.category || 'system'}
+                                  </span>
+                                </td>
+                                <td
+                                  style={{
+                                    padding: '11px 8px',
+                                    fontWeight: 700,
+                                    letterSpacing: '0.4px',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  {log.action}
+                                </td>
+                                <td style={{ padding: '11px 8px' }}>
+                                  <div style={{ fontWeight: 600 }}>{log.actor_name || 'System'}</div>
+                                  {log.actor_email && (
+                                    <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>
+                                      {log.actor_email}{' '}
+                                      <span
+                                        style={{
+                                          textTransform: 'uppercase',
+                                          fontSize: '9.5px',
+                                          color:
+                                            log.actor_role === 'admin'
+                                              ? '#fcd34d'
+                                              : 'rgba(255,255,255,0.45)'
+                                        }}
+                                      >
+                                        ({log.actor_role || 'user'})
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                                <td style={{ padding: '11px 8px' }}>
+                                  {log.target && (
+                                    <div style={{ fontWeight: 600, color: '#ffffff' }}>
+                                      {log.target}
+                                    </div>
+                                  )}
+                                  {log.details && (
+                                    <div style={{ fontSize: '11.5px', color: 'rgba(255,255,255,0.68)', marginTop: '2px' }}>
+                                      {log.details}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </>
         )}
       </div>

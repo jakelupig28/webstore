@@ -9,6 +9,7 @@ import {
   createTursoUser,
   getAllTursoUsers,
   updateTursoUserRole,
+  updateTursoUserProfile,
   getTursoCatalogProducts,
   updateTursoProductInventory,
   addTursoCustomProduct,
@@ -17,6 +18,8 @@ import {
   getTursoOrders,
   updateTursoOrderStatus,
   deleteTursoOrder,
+  createTursoAuditLog,
+  getTursoAuditLogs,
   getTursoStatus
 } from './turso';
 
@@ -218,6 +221,22 @@ export async function getPool() {
         \`price\` DECIMAL(10, 2) NOT NULL,
         \`image_url\` VARCHAR(255) DEFAULT '',
         CONSTRAINT \`fk_order_items_order\` FOREIGN KEY (\`order_id\`) REFERENCES \`orders\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS \`audit_logs\` (
+        \`id\` INT AUTO_INCREMENT PRIMARY KEY,
+        \`actor_id\` INT NULL,
+        \`actor_name\` VARCHAR(120) NOT NULL DEFAULT 'System',
+        \`actor_email\` VARCHAR(150) NOT NULL DEFAULT '',
+        \`actor_role\` VARCHAR(40) NOT NULL DEFAULT 'system',
+        \`action\` VARCHAR(80) NOT NULL,
+        \`category\` VARCHAR(40) NOT NULL DEFAULT 'system',
+        \`target\` VARCHAR(180) DEFAULT '',
+        \`details\` TEXT NULL,
+        \`ip_address\` VARCHAR(80) DEFAULT '',
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
@@ -877,4 +896,183 @@ export async function getDatabaseStatus() {
     host: MYSQL_CONFIG.host,
     port: MYSQL_CONFIG.port
   };
+}
+
+export async function updateUserProfile({
+  userId,
+  name,
+  birthdate = '',
+  age = null,
+  gender = '',
+  address = '',
+  passwordHash = null
+}) {
+  if (isTursoConfigured()) {
+    const updated = await updateTursoUserProfile({
+      userId,
+      name,
+      birthdate,
+      age,
+      gender,
+      address,
+      passwordHash
+    });
+    if (updated) return updated;
+  }
+
+  const numericAge = age !== null && age !== '' && age !== undefined ? Number(age) : null;
+  const db = await getPool();
+  if (db) {
+    if (passwordHash) {
+      await db.query(
+        'UPDATE `users` SET `name` = ?, `birthdate` = ?, `age` = ?, `gender` = ?, `address` = ?, `password_hash` = ? WHERE `id` = ?',
+        [String(name || '').trim(), birthdate || '', numericAge, gender || '', address || '', passwordHash, userId]
+      );
+    } else {
+      await db.query(
+        'UPDATE `users` SET `name` = ?, `birthdate` = ?, `age` = ?, `gender` = ?, `address` = ? WHERE `id` = ?',
+        [String(name || '').trim(), birthdate || '', numericAge, gender || '', address || '', userId]
+      );
+    }
+    return await findUserById(userId);
+  }
+
+  const store = loadFallbackStore();
+  const idx = store.users.findIndex((u) => Number(u.id) === Number(userId));
+  if (idx === -1) return null;
+  store.users[idx] = {
+    ...store.users[idx],
+    name: String(name || store.users[idx].name).trim(),
+    birthdate: birthdate ?? store.users[idx].birthdate,
+    age: numericAge,
+    gender: gender ?? store.users[idx].gender,
+    address: address ?? store.users[idx].address,
+    ...(passwordHash ? { password_hash: passwordHash } : {})
+  };
+  saveFallbackStore(store);
+  const { password_hash, ...safeUser } = store.users[idx];
+  return safeUser;
+}
+
+export async function createAuditLog({
+  actorId = null,
+  actorName = 'System',
+  actorEmail = '',
+  actorRole = 'system',
+  action,
+  category = 'system',
+  target = '',
+  details = '',
+  ipAddress = ''
+}) {
+  try {
+    if (isTursoConfigured()) {
+      const ok = await createTursoAuditLog({
+        actorId,
+        actorName,
+        actorEmail,
+        actorRole,
+        action,
+        category,
+        target,
+        details,
+        ipAddress
+      });
+      if (ok) return true;
+    }
+
+    const db = await getPool();
+    if (db) {
+      await db.query(
+        `INSERT INTO \`audit_logs\` (
+          \`actor_id\`, \`actor_name\`, \`actor_email\`, \`actor_role\`, \`action\`, \`category\`, \`target\`, \`details\`, \`ip_address\`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          actorId ? Number(actorId) : null,
+          String(actorName || 'System'),
+          String(actorEmail || ''),
+          String(actorRole || 'system'),
+          String(action || 'UNKNOWN_ACTION'),
+          String(category || 'system'),
+          String(target || ''),
+          String(details || ''),
+          String(ipAddress || '')
+        ]
+      );
+      return true;
+    }
+
+    const store = loadFallbackStore();
+    store.audit_logs = store.audit_logs || [];
+    const nextId = store.audit_logs.reduce((m, l) => Math.max(m, Number(l.id) || 0), 0) + 1;
+    store.audit_logs.unshift({
+      id: nextId,
+      actor_id: actorId ? Number(actorId) : null,
+      actor_name: String(actorName || 'System'),
+      actor_email: String(actorEmail || ''),
+      actor_role: String(actorRole || 'system'),
+      action: String(action || 'UNKNOWN_ACTION'),
+      category: String(category || 'system'),
+      target: String(target || ''),
+      details: String(details || ''),
+      ip_address: String(ipAddress || ''),
+      created_at: new Date().toISOString()
+    });
+    if (store.audit_logs.length > 500) store.audit_logs = store.audit_logs.slice(0, 500);
+    saveFallbackStore(store);
+    return true;
+  } catch (err) {
+    console.warn('Audit log write warning:', err?.message);
+    return false;
+  }
+}
+
+export async function getAuditLogs({ limit = 200, category = 'all', search = '' } = {}) {
+  if (isTursoConfigured()) {
+    const rows = await getTursoAuditLogs({ limit, category, search });
+    if (rows) return rows;
+  }
+
+  const db = await getPool();
+  if (db) {
+    const conditions = [];
+    const args = [];
+    if (category && category !== 'all') {
+      conditions.push('LOWER(`category`) = LOWER(?)');
+      args.push(category);
+    }
+    if (search && search.trim()) {
+      const q = `%${search.trim().toLowerCase()}%`;
+      conditions.push(
+        '(LOWER(`actor_name`) LIKE ? OR LOWER(`actor_email`) LIKE ? OR LOWER(`action`) LIKE ? OR LOWER(`target`) LIKE ? OR LOWER(`details`) LIKE ?)'
+      );
+      args.push(q, q, q, q, q);
+    }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
+    args.push(safeLimit);
+    const [rows] = await db.query(
+      `SELECT * FROM \`audit_logs\` ${whereClause} ORDER BY \`created_at\` DESC, \`id\` DESC LIMIT ?`,
+      args
+    );
+    return rows;
+  }
+
+  const store = loadFallbackStore();
+  let logs = store.audit_logs || [];
+  if (category && category !== 'all') {
+    logs = logs.filter((l) => String(l.category).toLowerCase() === String(category).toLowerCase());
+  }
+  if (search && search.trim()) {
+    const q = search.trim().toLowerCase();
+    logs = logs.filter(
+      (l) =>
+        String(l.actor_name || '').toLowerCase().includes(q) ||
+        String(l.actor_email || '').toLowerCase().includes(q) ||
+        String(l.action || '').toLowerCase().includes(q) ||
+        String(l.target || '').toLowerCase().includes(q) ||
+        String(l.details || '').toLowerCase().includes(q)
+    );
+  }
+  return logs.slice(0, limit);
 }

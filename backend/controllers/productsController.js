@@ -3,8 +3,10 @@ import {
   getCatalogProducts,
   updateProductInventory,
   addCustomProduct,
-  deleteCustomProduct
+  deleteCustomProduct,
+  createAuditLog
 } from '../db/db';
+import { getUserFromRequest } from '../auth/auth';
 
 export async function getProductsHandler() {
   try {
@@ -18,6 +20,7 @@ export async function getProductsHandler() {
 
 export async function updateProductHandler(request) {
   try {
+    const actor = getUserFromRequest(request);
     const body = await request.json();
     const { productId, title, category, price, variants } = body || {};
 
@@ -33,6 +36,26 @@ export async function updateProductHandler(request) {
       variants
     });
 
+    const totalStock = Array.isArray(variants)
+      ? variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0)
+      : null;
+
+    await createAuditLog({
+      actorId: actor?.id || null,
+      actorName: actor?.name || 'Admin',
+      actorEmail: actor?.email || '',
+      actorRole: actor?.role || 'admin',
+      action: 'INVENTORY_UPDATED',
+      category: 'inventory',
+      target: title || productId,
+      details: [
+        price !== undefined ? `Price: ₱${price}` : null,
+        totalStock !== null ? `Total Stock: ${totalStock} units` : null
+      ]
+        .filter(Boolean)
+        .join(' • ') || 'Updated product inventory'
+    });
+
     const products = await getCatalogProducts();
     return NextResponse.json({ success: true, products });
   } catch (err) {
@@ -43,6 +66,7 @@ export async function updateProductHandler(request) {
 
 export async function createProductHandler(request) {
   try {
+    const actor = getUserFromRequest(request);
     const body = await request.json();
     const { title, category, price, imageUrl, description, stockPerSize } = body || {};
 
@@ -59,6 +83,17 @@ export async function createProductHandler(request) {
       stockPerSize
     });
 
+    await createAuditLog({
+      actorId: actor?.id || null,
+      actorName: actor?.name || 'Admin',
+      actorEmail: actor?.email || '',
+      actorRole: actor?.role || 'admin',
+      action: 'PRODUCT_CREATED',
+      category: 'inventory',
+      target: title,
+      details: `Added ${category || 'T-Shirts'} drop at ₱${price || 400}`
+    });
+
     const products = await getCatalogProducts();
     return NextResponse.json({ success: true, created, products });
   } catch (err) {
@@ -69,12 +104,25 @@ export async function createProductHandler(request) {
 
 export async function deleteProductHandler(request) {
   try {
+    const actor = getUserFromRequest(request);
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId');
     if (!productId) {
       return NextResponse.json({ error: 'productId is required.' }, { status: 400 });
     }
     await deleteCustomProduct(productId);
+
+    await createAuditLog({
+      actorId: actor?.id || null,
+      actorName: actor?.name || 'Admin',
+      actorEmail: actor?.email || '',
+      actorRole: actor?.role || 'admin',
+      action: 'PRODUCT_DELETED',
+      category: 'inventory',
+      target: productId,
+      details: `Removed custom product (${productId})`
+    });
+
     const products = await getCatalogProducts();
     return NextResponse.json({ success: true, products });
   } catch (err) {

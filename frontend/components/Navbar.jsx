@@ -211,10 +211,15 @@ export const Navbar = () => {
             >
               {user && !isCheckout ? (
                 <>
-                  <span
+                  <Link
+                    href="/Orders?tab=profile"
+                    title="Edit Profile"
                     style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
                       fontSize: '11px',
-                      color: 'rgba(255,255,255,0.8)',
+                      color: 'rgba(255,255,255,0.88)',
                       letterSpacing: '1px',
                       textTransform: 'uppercase',
                       fontWeight: 600,
@@ -222,11 +227,29 @@ export const Navbar = () => {
                       backdropFilter: 'blur(8px)',
                       padding: '6px 12px',
                       borderRadius: '4px',
-                      border: '1px solid rgba(255,255,255,0.14)'
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      textDecoration: 'none',
+                      cursor: 'pointer'
                     }}
                   >
-                    {user.role === 'admin' ? 'ADMIN:' : ''} {user.name}
-                  </span>
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      style={{ opacity: 0.8 }}
+                    >
+                      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                      <circle cx="12" cy="7" r="4" />
+                    </svg>
+                    <span>
+                      {user.role === 'admin' ? 'ADMIN:' : ''} {user.name}
+                    </span>
+                  </Link>
                   {user.role === 'admin' ? (
                     <Link
                       href="/Admin"

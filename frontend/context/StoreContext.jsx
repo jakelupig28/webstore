@@ -149,6 +149,38 @@ export const StoreProvider = ({ children }) => {
     return data.user;
   };
 
+  const updateProfile = async ({
+    name,
+    birthdate = '',
+    age = '',
+    gender = '',
+    address = '',
+    newPassword = ''
+  }) => {
+    const res = await fetch('/api/auth/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: user?.id,
+        name,
+        birthdate,
+        age,
+        gender,
+        address,
+        newPassword
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to update profile');
+    }
+    setUser(data.user);
+    try {
+      localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(data.user));
+    } catch {}
+    return data.user;
+  };
+
   const logout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
@@ -387,6 +419,7 @@ export const StoreProvider = ({ children }) => {
           setUser,
           login,
           register,
+          updateProfile,
           logout,
           refreshUser
         },

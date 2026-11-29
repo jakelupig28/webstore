@@ -1,5 +1,12 @@
 import { NextResponse } from 'next/server';
-import { createOrder, getOrders, updateOrderStatus, deleteOrder, getDatabaseStatus } from '../db/db';
+import {
+  createOrder,
+  getOrders,
+  updateOrderStatus,
+  deleteOrder,
+  createAuditLog,
+  getDatabaseStatus
+} from '../db/db';
 import { getUserFromRequest } from '../auth/auth';
 
 export async function getOrdersHandler(request) {
@@ -78,6 +85,17 @@ export async function createOrderHandler(request) {
       items
     });
 
+    await createAuditLog({
+      actorId: sessionUser?.id || userId || null,
+      actorName: sessionUser?.name || customerName,
+      actorEmail: sessionUser?.email || customerEmail,
+      actorRole: sessionUser?.role || 'customer',
+      action: 'ORDER_CREATED',
+      category: 'orders',
+      target: created.orderNumber,
+      details: `${items.length} item(s) • Total ₱${Number(totalAmount || 0).toFixed(2)} • ${paymentMethod || 'COD'}`
+    });
+
     return NextResponse.json({
       success: true,
       orderId: created.id,
@@ -95,6 +113,7 @@ export async function createOrderHandler(request) {
 
 export async function updateOrderHandler(request, { params }) {
   try {
+    const actor = getUserFromRequest(request);
     const orderId = params?.id;
     const body = await request.json();
     const { status } = body || {};
@@ -104,6 +123,18 @@ export async function updateOrderHandler(request, { params }) {
     }
 
     await updateOrderStatus(orderId, status);
+
+    await createAuditLog({
+      actorId: actor?.id || null,
+      actorName: actor?.name || 'Admin',
+      actorEmail: actor?.email || '',
+      actorRole: actor?.role || 'admin',
+      action: 'ORDER_STATUS_UPDATED',
+      category: 'orders',
+      target: `Order #${orderId}`,
+      details: `Order status changed to "${status}"`
+    });
+
     return NextResponse.json({ success: true, status });
   } catch (err) {
     console.error('Update order error:', err);
@@ -113,11 +144,24 @@ export async function updateOrderHandler(request, { params }) {
 
 export async function deleteOrderHandler(request, { params }) {
   try {
+    const actor = getUserFromRequest(request);
     const orderId = params?.id;
     if (!orderId) {
       return NextResponse.json({ error: 'Order ID is required.' }, { status: 400 });
     }
     await deleteOrder(orderId);
+
+    await createAuditLog({
+      actorId: actor?.id || null,
+      actorName: actor?.name || 'Admin',
+      actorEmail: actor?.email || '',
+      actorRole: actor?.role || 'admin',
+      action: 'ORDER_DELETED',
+      category: 'orders',
+      target: `Order #${orderId}`,
+      details: `Deleted order record #${orderId}`
+    });
+
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('Delete order error:', err);

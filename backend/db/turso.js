@@ -83,6 +83,19 @@ export async function getTursoClient() {
         price REAL NOT NULL,
         image_url TEXT DEFAULT '',
         FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+      );`,
+      `CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor_id INTEGER NULL,
+        actor_name TEXT NOT NULL DEFAULT 'System',
+        actor_email TEXT NOT NULL DEFAULT '',
+        actor_role TEXT NOT NULL DEFAULT 'system',
+        action TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'system',
+        target TEXT DEFAULT '',
+        details TEXT DEFAULT '',
+        ip_address TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );`
     ]);
 
@@ -528,5 +541,122 @@ export async function getTursoStatus() {
     host: 'turso.tech',
     port: 443
   };
+}
+
+// -----------------------------------------------------------------------------
+// USER PROFILE UPDATE & AUDIT LOGS
+// -----------------------------------------------------------------------------
+export async function updateTursoUserProfile({
+  userId,
+  name,
+  birthdate,
+  age,
+  gender,
+  address,
+  passwordHash = null
+}) {
+  const turso = await getTursoClient();
+  if (!turso) return null;
+
+  const numericAge = age !== null && age !== '' && age !== undefined ? Number(age) : null;
+
+  if (passwordHash) {
+    await turso.execute({
+      sql: `UPDATE users
+            SET name = ?, birthdate = ?, age = ?, gender = ?, address = ?, password_hash = ?
+            WHERE id = ?`,
+      args: [
+        String(name || '').trim(),
+        birthdate || '',
+        numericAge,
+        gender || '',
+        address || '',
+        passwordHash,
+        Number(userId)
+      ]
+    });
+  } else {
+    await turso.execute({
+      sql: `UPDATE users
+            SET name = ?, birthdate = ?, age = ?, gender = ?, address = ?
+            WHERE id = ?`,
+      args: [
+        String(name || '').trim(),
+        birthdate || '',
+        numericAge,
+        gender || '',
+        address || '',
+        Number(userId)
+      ]
+    });
+  }
+
+  return await findTursoUserById(userId);
+}
+
+export async function createTursoAuditLog({
+  actorId = null,
+  actorName = 'System',
+  actorEmail = '',
+  actorRole = 'system',
+  action,
+  category = 'system',
+  target = '',
+  details = '',
+  ipAddress = ''
+}) {
+  const turso = await getTursoClient();
+  if (!turso) return false;
+
+  await turso.execute({
+    sql: `INSERT INTO audit_logs (
+      actor_id, actor_name, actor_email, actor_role, action, category, target, details, ip_address
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      actorId ? Number(actorId) : null,
+      String(actorName || 'System'),
+      String(actorEmail || ''),
+      String(actorRole || 'system'),
+      String(action || 'UNKNOWN_ACTION'),
+      String(category || 'system'),
+      String(target || ''),
+      String(details || ''),
+      String(ipAddress || '')
+    ]
+  });
+
+  return true;
+}
+
+export async function getTursoAuditLogs({ limit = 200, category = 'all', search = '' } = {}) {
+  const turso = await getTursoClient();
+  if (!turso) return null;
+
+  const conditions = [];
+  const args = [];
+
+  if (category && category !== 'all') {
+    conditions.push('LOWER(category) = LOWER(?)');
+    args.push(category);
+  }
+
+  if (search && search.trim()) {
+    const q = `%${search.trim().toLowerCase()}%`;
+    conditions.push(
+      '(LOWER(actor_name) LIKE ? OR LOWER(actor_email) LIKE ? OR LOWER(action) LIKE ? OR LOWER(target) LIKE ? OR LOWER(details) LIKE ?)'
+    );
+    args.push(q, q, q, q, q);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const safeLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
+  args.push(safeLimit);
+
+  const res = await turso.execute({
+    sql: `SELECT * FROM audit_logs ${whereClause} ORDER BY created_at DESC, id DESC LIMIT ?`,
+    args
+  });
+
+  return res.rows || [];
 }
 
