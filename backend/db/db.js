@@ -9,6 +9,8 @@ import {
   createTursoUser,
   getAllTursoUsers,
   updateTursoUserRole,
+  updateTursoUserStatus,
+  deleteTursoUser,
   updateTursoUserProfile,
   getTursoCatalogProducts,
   updateTursoProductInventory,
@@ -159,12 +161,14 @@ export async function getPool() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
-    // Auto-migrate existing users table if created before new profile columns
+    // Auto-migrate existing users & products_inventory tables
     const alterCols = [
       'ALTER TABLE `users` ADD COLUMN `birthdate` VARCHAR(20) DEFAULT ""',
       'ALTER TABLE `users` ADD COLUMN `age` INT NULL',
       'ALTER TABLE `users` ADD COLUMN `gender` VARCHAR(40) DEFAULT ""',
-      'ALTER TABLE `users` ADD COLUMN `address` TEXT NULL'
+      'ALTER TABLE `users` ADD COLUMN `address` TEXT NULL',
+      'ALTER TABLE `users` ADD COLUMN `status` VARCHAR(20) NOT NULL DEFAULT "active"',
+      'ALTER TABLE `products_inventory` ADD COLUMN `color` VARCHAR(40) DEFAULT "Black"'
     ];
     for (const sql of alterCols) {
       try {
@@ -395,6 +399,43 @@ export async function updateUserRole(userId, role) {
   return false;
 }
 
+export async function updateUserStatus(userId, status) {
+  const validStatus = status === 'suspended' ? 'suspended' : 'active';
+  if (isTursoConfigured()) {
+    const ok = await updateTursoUserStatus(userId, validStatus);
+    if (ok) return true;
+  }
+  const db = await getPool();
+  if (db) {
+    await db.query('UPDATE `users` SET `status` = ? WHERE `id` = ?', [validStatus, userId]);
+    return true;
+  }
+  const store = loadFallbackStore();
+  const idx = store.users.findIndex((u) => Number(u.id) === Number(userId));
+  if (idx > -1) {
+    store.users[idx].status = validStatus;
+    saveFallbackStore(store);
+    return true;
+  }
+  return false;
+}
+
+export async function deleteUserById(userId) {
+  if (isTursoConfigured()) {
+    const ok = await deleteTursoUser(userId);
+    if (ok) return true;
+  }
+  const db = await getPool();
+  if (db) {
+    await db.query('DELETE FROM `users` WHERE `id` = ?', [userId]);
+    return true;
+  }
+  const store = loadFallbackStore();
+  store.users = store.users.filter((u) => Number(u.id) !== Number(userId));
+  saveFallbackStore(store);
+  return true;
+}
+
 // ==========================================================
 // PRODUCT INVENTORY & STORE CATALOG MANAGEMENT
 // ==========================================================
@@ -471,9 +512,9 @@ export async function getCatalogProducts() {
   return [...(store.custom_products || []), ...merged];
 }
 
-export async function updateProductInventory({ productId, title, category, price, variants }) {
+export async function updateProductInventory({ productId, title, category, color, price, variants }) {
   if (isTursoConfigured()) {
-    const ok = await updateTursoProductInventory({ productId, title, category, price, variants });
+    const ok = await updateTursoProductInventory({ productId, title, category, color, price, variants });
     if (ok) return true;
   }
   const catalog = await getCatalogProducts();
@@ -546,6 +587,7 @@ export async function updateProductInventory({ productId, title, category, price
 export async function addCustomProduct({
   title,
   category = 'T-Shirts',
+  color = 'Black',
   price = 400,
   imageUrl = '/brand/basiclogo_nobg.png',
   description = 'Product Details: Fabric: Premium Cotton 230-240 GSM. Oversized Boxy Fit.',
@@ -555,6 +597,7 @@ export async function addCustomProduct({
     const res = await addTursoCustomProduct({
       title,
       category,
+      color,
       price,
       imageUrl,
       description,

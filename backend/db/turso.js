@@ -107,6 +107,18 @@ export async function getTursoClient() {
       args: [DEFAULT_ADMIN_HASH, DEFAULT_CUSTOMER_HASH]
     });
 
+    // Auto-migrate status column on users & color column on products_inventory
+    for (const alterSql of [
+      "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+      "ALTER TABLE products_inventory ADD COLUMN color TEXT DEFAULT 'Black'"
+    ]) {
+      try {
+        await client.execute(alterSql);
+      } catch {
+        // Column already exists
+      }
+    }
+
     initialized = true;
     return client;
   } catch (err) {
@@ -138,7 +150,7 @@ export async function findTursoUserById(id) {
   if (!turso) return null;
 
   const res = await turso.execute({
-    sql: 'SELECT id, name, email, role, birthdate, age, gender, address, created_at FROM users WHERE id = ? LIMIT 1',
+    sql: 'SELECT id, name, email, role, status, birthdate, age, gender, address, created_at FROM users WHERE id = ? LIMIT 1',
     args: [Number(id)]
   });
 
@@ -185,7 +197,7 @@ export async function getAllTursoUsers() {
   if (!turso) return [];
 
   const res = await turso.execute(
-    'SELECT id, name, email, role, birthdate, age, gender, address, created_at FROM users ORDER BY created_at DESC'
+    'SELECT id, name, email, role, status, birthdate, age, gender, address, created_at FROM users ORDER BY created_at DESC'
   );
   return res.rows || [];
 }
@@ -198,6 +210,29 @@ export async function updateTursoUserRole(userId, role) {
   await turso.execute({
     sql: 'UPDATE users SET role = ? WHERE id = ?',
     args: [validRole, Number(userId)]
+  });
+  return true;
+}
+
+export async function updateTursoUserStatus(userId, status) {
+  const turso = await getTursoClient();
+  if (!turso) return false;
+
+  const validStatus = status === 'suspended' ? 'suspended' : 'active';
+  await turso.execute({
+    sql: 'UPDATE users SET status = ? WHERE id = ?',
+    args: [validStatus, Number(userId)]
+  });
+  return true;
+}
+
+export async function deleteTursoUser(userId) {
+  const turso = await getTursoClient();
+  if (!turso) return false;
+
+  await turso.execute({
+    sql: 'DELETE FROM users WHERE id = ?',
+    args: [Number(userId)]
   });
   return true;
 }
@@ -236,6 +271,7 @@ export async function getTursoCatalogProducts() {
       ...p,
       title: override.title || p.title,
       category: override.category || p.category,
+      color: override.color || p.color || 'Black',
       price: Number(override.price) || p.price,
       description: override.description || p.description,
       images: override.image_url ? [override.image_url] : p.images,
@@ -254,6 +290,7 @@ export async function getTursoCatalogProducts() {
       numericId: String(Date.now()).slice(-4),
       title: r.title,
       handle: r.handle,
+      color: r.color || 'Black',
       description: r.description || 'LARO SPORTS™ Official Streetwear Drop.',
       descriptionHtml: `<p><strong>LARO SPORTS™ — PAIN STAIN 2025</strong></p><p>${r.description || ''}</p>`,
       tags: [r.category, 'PAIN STAIN 2025'],
@@ -269,7 +306,7 @@ export async function getTursoCatalogProducts() {
   return [...customProducts, ...merged];
 }
 
-export async function updateTursoProductInventory({ productId, title, category, price, variants }) {
+export async function updateTursoProductInventory({ productId, title, category, color, price, variants }) {
   const turso = await getTursoClient();
   if (!turso) return false;
 
@@ -279,6 +316,7 @@ export async function updateTursoProductInventory({ productId, title, category, 
 
   const updatedTitle = title !== undefined ? title : existing.title;
   const updatedCategory = category !== undefined ? category : existing.category;
+  const updatedColor = color !== undefined ? color : (existing.color || 'Black');
   const updatedPrice = price !== undefined ? Number(price) : Number(existing.price);
 
   const updatedVariants = (variants || existing.variants).map((v) => {
@@ -293,11 +331,12 @@ export async function updateTursoProductInventory({ productId, title, category, 
 
   await turso.execute({
     sql: `INSERT INTO products_inventory (
-      product_id, title, handle, category, price, image_url, description, variants_json, is_custom
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      product_id, title, handle, category, color, price, image_url, description, variants_json, is_custom
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(product_id) DO UPDATE SET
       title = excluded.title,
       category = excluded.category,
+      color = excluded.color,
       price = excluded.price,
       variants_json = excluded.variants_json`,
     args: [
@@ -305,6 +344,7 @@ export async function updateTursoProductInventory({ productId, title, category, 
       updatedTitle,
       existing.handle,
       updatedCategory,
+      updatedColor,
       updatedPrice,
       existing.images?.[0] || '',
       existing.description || '',
@@ -319,6 +359,7 @@ export async function updateTursoProductInventory({ productId, title, category, 
 export async function addTursoCustomProduct({
   title,
   category = 'T-Shirts',
+  color = 'Black',
   price = 400,
   imageUrl = '/brand/basiclogo_nobg.png',
   description = 'Product Details: Fabric: Premium Cotton 230-240 GSM. Oversized Boxy Fit.',
@@ -349,13 +390,14 @@ export async function addTursoCustomProduct({
 
   await turso.execute({
     sql: `INSERT INTO products_inventory (
-      product_id, title, handle, category, price, image_url, description, variants_json, is_custom
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      product_id, title, handle, category, color, price, image_url, description, variants_json, is_custom
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
     args: [
       productId,
       cleanTitle,
       handle,
       category,
+      color || 'Black',
       numPrice,
       imageUrl || '/brand/basiclogo_nobg.png',
       description,

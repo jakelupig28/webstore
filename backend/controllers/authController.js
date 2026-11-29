@@ -185,6 +185,16 @@ export async function handleLogin(request) {
       );
     }
 
+    if (String(user.status || 'active').toLowerCase() === 'suspended') {
+      return NextResponse.json(
+        {
+          error:
+            'Your account has been suspended by an administrator. Please check your email or contact LARO SPORTS™ support.'
+        },
+        { status: 403 }
+      );
+    }
+
     const safeUser = {
       id: user.id,
       name: user.name,

@@ -21,6 +21,23 @@ const formatPhp = (val) => {
   }).format(num);
 };
 
+const COLOR_SWATCHES = [
+  { name: 'Black', hex: '#18181b' },
+  { name: 'White', hex: '#f4f4f5' },
+  { name: 'Charcoal', hex: '#52525b' },
+  { name: 'Crimson Red', hex: '#dc2626' },
+  { name: 'Midnight Navy', hex: '#1d4ed8' },
+  { name: 'Olive Green', hex: '#4d7c0f' },
+  { name: 'Sand / Cream', hex: '#d6c7a1' }
+];
+
+const getColorHex = (colorName) => {
+  const found = COLOR_SWATCHES.find(
+    (c) => c.name.toLowerCase() === String(colorName || 'Black').toLowerCase()
+  );
+  return found ? found.hex : '#18181b';
+};
+
 export default function AdminDashboardPage() {
   const { authCalls, products, setProducts, refreshProducts } = useStore();
   const user = authCalls?.user;
@@ -31,6 +48,9 @@ export default function AdminDashboardPage() {
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditCategoryFilter, setAuditCategoryFilter] = useState('all');
   const [auditSearch, setAuditSearch] = useState('');
+  const [showAuditFilterMenu, setShowAuditFilterMenu] = useState(false);
+  const [auditTimeFilter, setAuditTimeFilter] = useState('all'); // 'all' | 'today' | 'week' | 'month'
+  const [auditRoleFilter, setAuditRoleFilter] = useState('all'); // 'all' | 'admin' | 'customer'
   const [loading, setLoading] = useState(true);
 
   // Order Filters & Search with Date Filter Icon Popover
@@ -47,12 +67,16 @@ export default function AdminDashboardPage() {
   // Store Inventory & Stock Management States
   const [productCategoryFilter, setProductCategoryFilter] = useState('All');
   const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
+  const [productColorFilter, setProductColorFilter] = useState('All');
+  const [productSort, setProductSort] = useState('default'); // 'default' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc'
+  const [showProductFilterMenu, setShowProductFilterMenu] = useState(false);
   const [productSearch, setProductSearch] = useState('');
   const [editingPriceMap, setEditingPriceMap] = useState({});
   const [savingProductId, setSavingProductId] = useState(null);
   const [showAddProductModal, setShowAddProductModal] = useState(false);
   const [newProdTitle, setNewProdTitle] = useState('');
   const [newProdCategory, setNewProdCategory] = useState('T-Shirts');
+  const [newProdColor, setNewProdColor] = useState('Black');
   const [newProdPrice, setNewProdPrice] = useState('400');
   const [newProdImage, setNewProdImage] = useState('/brand/shirt_nobg.png');
   const [newProdDesc, setNewProdDesc] = useState(
@@ -60,8 +84,18 @@ export default function AdminDashboardPage() {
   );
   const [newProdStock, setNewProdStock] = useState({ S: 15, M: 15, L: 15, XL: 15 });
 
-  // User Filters & Create User State
+  // User Filters, Suspend/Delete Modals & Create User State
   const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('all'); // 'all' | 'admin' | 'customer'
+  const [userStatusFilter, setUserStatusFilter] = useState('all'); // 'all' | 'active' | 'suspended'
+  const [showUserFilterMenu, setShowUserFilterMenu] = useState(false);
+  const [suspendTarget, setSuspendTarget] = useState(null);
+  const [suspendReason, setSuspendReason] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [userActionBusy, setUserActionBusy] = useState(false);
+  const [userBannerMsg, setUserBannerMsg] = useState({ type: '', text: '' });
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPassword, setNewUserPassword] = useState('');
@@ -215,6 +249,28 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handleUpdateProductColor = async (prod, newColor) => {
+    setSavingProductId(prod.id);
+    try {
+      const res = await fetch('/api/products', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: prod.id,
+          color: newColor
+        })
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.products)) {
+        setProducts(data.products);
+      }
+    } catch (err) {
+      console.error('Color update error:', err);
+    } finally {
+      setSavingProductId(null);
+    }
+  };
+
   const handleAddNewProduct = async (e) => {
     e.preventDefault();
     try {
@@ -224,6 +280,7 @@ export default function AdminDashboardPage() {
         body: JSON.stringify({
           title: newProdTitle,
           category: newProdCategory,
+          color: newProdColor,
           price: Number(newProdPrice) || 400,
           imageUrl: newProdImage,
           description: newProdDesc,
@@ -235,6 +292,7 @@ export default function AdminDashboardPage() {
         setProducts(data.products);
         setShowAddProductModal(false);
         setNewProdTitle('');
+        setNewProdColor('Black');
       }
     } catch (err) {
       console.error('Failed to add product:', err);
@@ -322,21 +380,90 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const handleRoleToggle = async (targetUser) => {
-    const nextRole = targetUser.role === 'admin' ? 'customer' : 'admin';
+  const handleConfirmSuspend = async (e) => {
+    e.preventDefault();
+    if (!suspendTarget) return;
+    const isCurrentlySuspended = String(suspendTarget.status || 'active') === 'suspended';
+    const nextStatus = isCurrentlySuspended ? 'active' : 'suspended';
+    setUserActionBusy(true);
+    setUserBannerMsg({ type: '', text: '' });
     try {
       const res = await fetch('/api/admin/users', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: targetUser.id, role: nextRole })
+        body: JSON.stringify({
+          userId: suspendTarget.id,
+          status: nextStatus,
+          reason: suspendReason.trim()
+        })
       });
-      if (res.ok) {
+      const data = await res.json();
+      if (!res.ok) {
+        setUserBannerMsg({ type: 'error', text: data.error || 'Failed to update account status.' });
+      } else {
         setUsers((prev) =>
-          prev.map((u) => (u.id === targetUser.id ? { ...u, role: nextRole } : u))
+          prev.map((u) => (u.id === suspendTarget.id ? { ...u, status: nextStatus } : u))
         );
+        const mailNote = data.emailNotification?.sent
+          ? `Notification email sent to ${suspendTarget.email}.`
+          : `Action saved (add MAILJET_API_KEY, MAILJET_SECRET_KEY & MAILJET_SENDER_EMAIL to env to send live email to ${suspendTarget.email}).`;
+        setUserBannerMsg({
+          type: 'success',
+          text: `${suspendTarget.name} is now ${nextStatus.toUpperCase()}. ${mailNote}`
+        });
+        setSuspendTarget(null);
+        setSuspendReason('');
+        loadAdminData();
       }
-    } catch (err) {
-      console.error('Failed to update role', err);
+    } catch {
+      setUserBannerMsg({ type: 'error', text: 'Network error while updating account status.' });
+    } finally {
+      setUserActionBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteUser = async (e) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+    if (
+      deleteConfirmEmail.trim().toLowerCase() !==
+      String(deleteTarget.email || '').trim().toLowerCase()
+    ) {
+      return;
+    }
+    setUserActionBusy(true);
+    setUserBannerMsg({ type: '', text: '' });
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: deleteTarget.id,
+          confirmEmail: deleteConfirmEmail.trim(),
+          reason: deleteReason.trim()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setUserBannerMsg({ type: 'error', text: data.error || 'Failed to delete user account.' });
+      } else {
+        setUsers((prev) => prev.filter((u) => u.id !== deleteTarget.id));
+        const mailNote = data.emailNotification?.sent
+          ? `Deletion notice emailed to ${deleteTarget.email}.`
+          : `Account deleted (add MAILJET_API_KEY, MAILJET_SECRET_KEY & MAILJET_SENDER_EMAIL to env to send live email).`;
+        setUserBannerMsg({
+          type: 'success',
+          text: `Permanently deleted ${deleteTarget.email}. ${mailNote}`
+        });
+        setDeleteTarget(null);
+        setDeleteConfirmEmail('');
+        setDeleteReason('');
+        loadAdminData();
+      }
+    } catch {
+      setUserBannerMsg({ type: 'error', text: 'Network error while deleting account.' });
+    } finally {
+      setUserActionBusy(false);
     }
   };
 
@@ -505,20 +632,35 @@ export default function AdminDashboardPage() {
     (p) => getProductTotalStock(p) > 10
   ).length;
 
-  const filteredProducts = (products || []).filter((p) => {
-    if (productCategoryFilter !== 'All' && p.category !== productCategoryFilter) return false;
-    const totalStock = getProductTotalStock(p);
-    if (stockFilter === 'in_stock' && totalStock <= 0) return false;
-    if (stockFilter === 'low_stock' && (totalStock === 0 || totalStock > 10)) return false;
-    if (stockFilter === 'out_of_stock' && totalStock > 0) return false;
+  const filteredProducts = (products || [])
+    .filter((p) => {
+      if (productCategoryFilter !== 'All' && p.category !== productCategoryFilter) return false;
+      if (
+        productColorFilter !== 'All' &&
+        String(p.color || 'Black').toLowerCase() !== productColorFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      const totalStock = getProductTotalStock(p);
+      if (stockFilter === 'in_stock' && totalStock <= 0) return false;
+      if (stockFilter === 'low_stock' && (totalStock === 0 || totalStock > 10)) return false;
+      if (stockFilter === 'out_of_stock' && totalStock > 0) return false;
 
-    const q = productSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      String(p.title || '').toLowerCase().includes(q) ||
-      String(p.category || '').toLowerCase().includes(q)
-    );
-  });
+      const q = productSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(p.title || '').toLowerCase().includes(q) ||
+        String(p.category || '').toLowerCase().includes(q) ||
+        String(p.color || 'Black').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      if (productSort === 'price_asc') return (Number(a.price) || 0) - (Number(b.price) || 0);
+      if (productSort === 'price_desc') return (Number(b.price) || 0) - (Number(a.price) || 0);
+      if (productSort === 'stock_asc') return getProductTotalStock(a) - getProductTotalStock(b);
+      if (productSort === 'stock_desc') return getProductTotalStock(b) - getProductTotalStock(a);
+      return 0;
+    });
 
   // KPI Calculations
   const validOrders = orders.filter((o) => o.status !== 'Cancelled');
@@ -530,6 +672,10 @@ export default function AdminDashboardPage() {
   const deliveredCount = orders.filter((o) => o.status === 'Delivered').length;
 
   const filteredUsers = users.filter((u) => {
+    if (userRoleFilter !== 'all' && String(u.role || 'customer') !== userRoleFilter) return false;
+    const uStatus = String(u.status || 'active').toLowerCase();
+    if (userStatusFilter !== 'all' && uStatus !== userStatusFilter) return false;
+
     const q = userSearch.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -914,83 +1060,35 @@ export default function AdminDashboardPage() {
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                    <button
-                      type="button"
+                    <CustomDropdown
+                      size="sm"
+                      value=""
                       disabled={
                         !!exportingType ||
                         (exportScope === 'filtered' ? filteredOrders.length === 0 : orders.length === 0)
                       }
-                      onClick={() => handleExport('xlsx')}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '7px 14px',
-                        background: 'rgba(34, 197, 94, 0.14)',
-                        border: '1px solid rgba(34, 197, 94, 0.45)',
-                        borderRadius: '6px',
-                        color: '#86efac',
-                        fontSize: '11.5px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease'
-                      }}
-                    >
-                      <span>📗</span>
-                      <span>{exportingType === 'xlsx' ? 'Exporting...' : 'Export Excel (.xlsx)'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={
-                        !!exportingType ||
-                        (exportScope === 'filtered' ? filteredOrders.length === 0 : orders.length === 0)
+                      placeholder={
+                        exportingType
+                          ? `Exporting ${exportingType.toUpperCase()}...`
+                          : 'Export Sales Report'
                       }
-                      onClick={() => handleExport('pdf')}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '7px 14px',
-                        background: 'rgba(239, 68, 68, 0.14)',
-                        border: '1px solid rgba(239, 68, 68, 0.45)',
-                        borderRadius: '6px',
-                        color: '#fca5a5',
-                        fontSize: '11.5px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease'
+                      onChange={(format) => {
+                        if (format) handleExport(format);
                       }}
-                    >
-                      <span>📕</span>
-                      <span>{exportingType === 'pdf' ? 'Generating...' : 'Export PDF (.pdf)'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={
-                        !!exportingType ||
-                        (exportScope === 'filtered' ? filteredOrders.length === 0 : orders.length === 0)
-                      }
-                      onClick={() => handleExport('docx')}
+                      options={[
+                        { value: 'xlsx', label: 'Export Excel (.xlsx)', dotColor: '#22c55e' },
+                        { value: 'pdf', label: 'Export PDF (.pdf)', dotColor: '#ef4444' },
+                        { value: 'docx', label: 'Export Word (.docx)', dotColor: '#3b82f6' }
+                      ]}
                       style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '7px 14px',
-                        background: 'rgba(59, 130, 246, 0.14)',
-                        border: '1px solid rgba(59, 130, 246, 0.45)',
-                        borderRadius: '6px',
-                        color: '#93c5fd',
-                        fontSize: '11.5px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease'
+                        background: '#ffffff',
+                        color: '#000000',
+                        border: '1px solid #ffffff',
+                        fontWeight: 800,
+                        minWidth: '188px',
+                        height: '34px'
                       }}
-                    >
-                      <span>📘</span>
-                      <span>{exportingType === 'docx' ? 'Creating...' : 'Export Word (.docx)'}</span>
-                    </button>
+                    />
                   </div>
                 </div>
 
@@ -1731,10 +1829,56 @@ export default function AdminDashboardPage() {
                         </div>
                       </div>
 
+                      {/* Colorway Selector for New Stock Drop */}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, marginBottom: '6px', letterSpacing: '1px' }}>
+                          PRODUCT COLORWAY: <span style={{ color: '#4ade80' }}>{newProdColor}</span>
+                        </label>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                          {COLOR_SWATCHES.map((sw) => {
+                            const active = newProdColor === sw.name;
+                            return (
+                              <button
+                                key={sw.name}
+                                type="button"
+                                onClick={() => setNewProdColor(sw.name)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '7px',
+                                  padding: '6px 12px',
+                                  borderRadius: '6px',
+                                  background: active ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.04)',
+                                  border: active
+                                    ? '1.5px solid #4ade80'
+                                    : '1px solid rgba(255,255,255,0.18)',
+                                  color: '#ffffff',
+                                  fontSize: '11px',
+                                  fontWeight: active ? 700 : 500,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: '12px',
+                                    height: '12px',
+                                    borderRadius: '50%',
+                                    background: sw.hex,
+                                    border: '1px solid rgba(255,255,255,0.45)',
+                                    flexShrink: 0
+                                  }}
+                                />
+                                <span>{sw.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr) 1.5fr', gap: '12px', alignItems: 'end' }}>
                         {['S', 'M', 'L', 'XL'].map((sz) => (
                           <div key={sz}>
-                            <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, marginBottom: '4px' }}>
+                            <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, marginBottom: '4px', color: '#86efac' }}>
                               SIZE {sz} STOCK
                             </label>
                             <input
@@ -1750,10 +1894,11 @@ export default function AdminDashboardPage() {
                               style={{
                                 width: '100%',
                                 padding: '9px 12px',
-                                background: 'rgba(255,255,255,0.06)',
-                                border: '1px solid rgba(255,255,255,0.2)',
+                                background: 'rgba(34, 197, 94, 0.08)',
+                                border: '1px solid rgba(34, 197, 94, 0.4)',
                                 borderRadius: '6px',
-                                color: '#ffffff',
+                                color: '#86efac',
+                                fontWeight: 700,
                                 fontSize: '12px',
                                 boxSizing: 'border-box'
                               }}
@@ -1841,21 +1986,172 @@ export default function AdminDashboardPage() {
                       }}
                     />
 
-                    <input
-                      type="text"
-                      value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
-                      placeholder="Search product name or category..."
-                      style={{
-                        width: '240px',
-                        padding: '8px 12px',
-                        background: 'rgba(255,255,255,0.06)',
-                        border: '1px solid rgba(255,255,255,0.22)',
-                        borderRadius: '6px',
-                        color: '#ffffff',
-                        fontSize: '12px'
-                      }}
-                    />
+                    {/* Inventory Search Bar with Built-in Filtration Icon Popover */}
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type="text"
+                        value={productSearch}
+                        onChange={(e) => setProductSearch(e.target.value)}
+                        placeholder="Search product, category, or color..."
+                        style={{
+                          width: '265px',
+                          padding: '8px 38px 8px 12px',
+                          background: 'rgba(255,255,255,0.06)',
+                          border:
+                            productColorFilter !== 'All' || productSort !== 'default'
+                              ? '1px solid #4ade80'
+                              : '1px solid rgba(255,255,255,0.22)',
+                          borderRadius: '6px',
+                          color: '#ffffff',
+                          fontSize: '12px',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <button
+                        type="button"
+                        title="Filter by Colorway & Sort"
+                        onClick={() => setShowProductFilterMenu((prev) => !prev)}
+                        style={{
+                          position: 'absolute',
+                          right: '6px',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '5px',
+                          border: 'none',
+                          background:
+                            showProductFilterMenu ||
+                            productColorFilter !== 'All' ||
+                            productSort !== 'default'
+                              ? 'rgba(74, 222, 128, 0.22)'
+                              : 'transparent',
+                          color:
+                            productColorFilter !== 'All' || productSort !== 'default'
+                              ? '#4ade80'
+                              : 'rgba(255,255,255,0.72)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                        </svg>
+                      </button>
+
+                      {showProductFilterMenu && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            right: 0,
+                            top: '42px',
+                            width: '260px',
+                            zIndex: 80,
+                            background: 'rgba(14, 14, 18, 0.98)',
+                            backdropFilter: 'blur(18px)',
+                            border: '1px solid rgba(255,255,255,0.2)',
+                            borderRadius: '9px',
+                            padding: '12px',
+                            boxShadow: '0 16px 36px rgba(0,0,0,0.85)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '10px'
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'rgba(255,255,255,0.6)' }}>
+                              INVENTORY FILTERS
+                            </span>
+                            {(productColorFilter !== 'All' || productSort !== 'default') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProductColorFilter('All');
+                                  setProductSort('default');
+                                }}
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  color: '#f87171',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              COLORWAY
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={productColorFilter}
+                              onChange={(val) => setProductColorFilter(val)}
+                              options={[
+                                { value: 'All', label: 'All Colors', dotColor: '#ffffff' },
+                                ...COLOR_SWATCHES.map((sw) => ({
+                                  value: sw.name,
+                                  label: sw.name,
+                                  dotColor: sw.hex
+                                }))
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              SORT ORDER
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={productSort}
+                              onChange={(val) => setProductSort(val)}
+                              options={[
+                                { value: 'default', label: 'Default Catalog Order' },
+                                { value: 'stock_asc', label: 'Stock: Lowest First' },
+                                { value: 'stock_desc', label: 'Stock: Highest First' },
+                                { value: 'price_asc', label: 'Price: Low to High' },
+                                { value: 'price_desc', label: 'Price: High to Low' }
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setShowProductFilterMenu(false)}
+                            style={{
+                              padding: '7px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#ffffff',
+                              color: '#000000',
+                              fontSize: '10.5px',
+                              fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            DONE
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -2034,14 +2330,35 @@ export default function AdminDashboardPage() {
                               fontWeight: 700,
                               letterSpacing: '1px',
                               color: 'rgba(255,255,255,0.5)',
-                              marginBottom: '6px',
+                              marginBottom: '8px',
                               display: 'flex',
                               justifyContent: 'space-between',
-                              alignItems: 'center'
+                              alignItems: 'center',
+                              gap: '8px'
                             }}
                           >
-                            <span>STOCK BY SIZE / VARIANT</span>
-                            {isSaving && <span style={{ color: '#86efac', fontWeight: 800 }}>Syncing...</span>}
+                            <span>STOCK BY SIZE / COLOR</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              {isSaving && <span style={{ color: '#86efac', fontWeight: 800 }}>Syncing...</span>}
+                              <CustomDropdown
+                                size="sm"
+                                value={prod.color || 'Black'}
+                                onChange={(val) => handleUpdateProductColor(prod, val)}
+                                options={COLOR_SWATCHES.map((sw) => ({
+                                  value: sw.name,
+                                  label: sw.name,
+                                  dotColor: sw.hex
+                                }))}
+                                style={{
+                                  height: '24px',
+                                  padding: '0 8px',
+                                  fontSize: '10px',
+                                  background: 'rgba(255,255,255,0.06)',
+                                  border: '1px solid rgba(255,255,255,0.16)',
+                                  minWidth: '104px'
+                                }}
+                              />
+                            </div>
                           </div>
 
                           <div
@@ -2062,17 +2379,32 @@ export default function AdminDashboardPage() {
                                   : v.availableForSale
                                   ? 15
                                   : 0;
+                              const isZero = st === 0;
+                              const isLow = st > 0 && st <= 5;
+                              const tileBorder = isZero
+                                ? '1px solid rgba(239, 68, 68, 0.45)'
+                                : isLow
+                                  ? '1px solid rgba(245, 158, 11, 0.45)'
+                                  : '1px solid rgba(34, 197, 94, 0.32)';
+                              const tileBg = isZero
+                                ? 'rgba(239, 68, 68, 0.08)'
+                                : isLow
+                                  ? 'rgba(245, 158, 11, 0.08)'
+                                  : 'rgba(34, 197, 94, 0.06)';
+                              const stockNumColor = isZero
+                                ? '#f87171'
+                                : isLow
+                                  ? '#fbbf24'
+                                  : '#4ade80';
+
                               return (
                                 <div
                                   key={v.id}
                                   style={{
-                                    background: 'rgba(255,255,255,0.03)',
-                                    border:
-                                      st > 0
-                                        ? '1px solid rgba(255,255,255,0.12)'
-                                        : '1px solid rgba(248,113,113,0.3)',
+                                    background: tileBg,
+                                    border: tileBorder,
                                     borderRadius: '6px',
-                                    padding: '5px 3px',
+                                    padding: '6px 3px',
                                     textAlign: 'center',
                                     boxSizing: 'border-box',
                                     minWidth: 0
@@ -2082,8 +2414,8 @@ export default function AdminDashboardPage() {
                                     style={{
                                       fontSize: '10px',
                                       fontWeight: 800,
-                                      marginBottom: '3px',
-                                      color: st > 0 ? '#ffffff' : '#f87171'
+                                      marginBottom: '4px',
+                                      color: isZero ? '#fca5a5' : '#ffffff'
                                     }}
                                   >
                                     {v.title}
@@ -2093,21 +2425,22 @@ export default function AdminDashboardPage() {
                                       display: 'flex',
                                       alignItems: 'center',
                                       justifyContent: 'center',
-                                      gap: '2px'
+                                      gap: '3px'
                                     }}
                                   >
                                     <button
                                       type="button"
+                                      title="Reduce stock by 1"
                                       onClick={() =>
                                         handleUpdateVariantStock(prod, v.id, st - 1)
                                       }
                                       style={{
-                                        width: '20px',
-                                        height: '20px',
-                                        borderRadius: '3px',
-                                        border: '1px solid rgba(255,255,255,0.2)',
-                                        background: 'rgba(255,255,255,0.06)',
-                                        color: '#ffffff',
+                                        width: '21px',
+                                        height: '21px',
+                                        borderRadius: '4px',
+                                        border: '1px solid rgba(239, 68, 68, 0.48)',
+                                        background: 'rgba(239, 68, 68, 0.18)',
+                                        color: '#fca5a5',
                                         fontSize: '12px',
                                         fontWeight: 800,
                                         lineHeight: 1,
@@ -2124,8 +2457,8 @@ export default function AdminDashboardPage() {
                                       style={{
                                         minWidth: '22px',
                                         textAlign: 'center',
-                                        color: st > 0 ? '#ffffff' : '#f87171',
-                                        fontSize: '11.5px',
+                                        color: stockNumColor,
+                                        fontSize: '12px',
                                         fontWeight: 800
                                       }}
                                     >
@@ -2133,16 +2466,17 @@ export default function AdminDashboardPage() {
                                     </span>
                                     <button
                                       type="button"
+                                      title="Add stock by 1"
                                       onClick={() =>
                                         handleUpdateVariantStock(prod, v.id, st + 1)
                                       }
                                       style={{
-                                        width: '20px',
-                                        height: '20px',
-                                        borderRadius: '3px',
-                                        border: '1px solid rgba(255,255,255,0.2)',
-                                        background: 'rgba(255,255,255,0.06)',
-                                        color: '#ffffff',
+                                        width: '21px',
+                                        height: '21px',
+                                        borderRadius: '4px',
+                                        border: '1px solid rgba(34, 197, 94, 0.5)',
+                                        background: 'rgba(34, 197, 94, 0.2)',
+                                        color: '#86efac',
                                         fontSize: '12px',
                                         fontWeight: 800,
                                         lineHeight: 1,
@@ -2269,28 +2603,200 @@ export default function AdminDashboardPage() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '10px',
                       marginBottom: '14px'
                     }}
                   >
                     <h4 style={{ margin: 0, fontSize: '13px', letterSpacing: '1.5px' }}>
                       REGISTERED ACCOUNTS ({filteredUsers.length})
                     </h4>
-                    <input
-                      type="text"
-                      value={userSearch}
-                      onChange={(e) => setUserSearch(e.target.value)}
-                      placeholder="Filter by name, email, or address..."
-                      style={{
-                        width: '240px',
-                        padding: '8px 12px',
-                        background: 'rgba(255,255,255,0.06)',
-                        border: '1px solid rgba(255,255,255,0.2)',
-                        borderRadius: '6px',
-                        color: '#ffffff',
-                        fontSize: '12px'
-                      }}
-                    />
+
+                    {/* Users Search Bar with Working Filter Icon Popover */}
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type="text"
+                        value={userSearch}
+                        onChange={(e) => setUserSearch(e.target.value)}
+                        placeholder="Filter by name, email, or address..."
+                        style={{
+                          width: '260px',
+                          padding: '8px 38px 8px 12px',
+                          background: 'rgba(255,255,255,0.06)',
+                          border:
+                            userRoleFilter !== 'all' || userStatusFilter !== 'all'
+                              ? '1px solid #4ade80'
+                              : '1px solid rgba(255,255,255,0.2)',
+                          borderRadius: '6px',
+                          color: '#ffffff',
+                          fontSize: '12px',
+                          boxSizing: 'border-box'
+                        }}
+                      />
+                      <button
+                        type="button"
+                        title="Filter by Role & Account Status"
+                        onClick={() => setShowUserFilterMenu((prev) => !prev)}
+                        style={{
+                          position: 'absolute',
+                          right: '6px',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '5px',
+                          border: 'none',
+                          background:
+                            showUserFilterMenu ||
+                            userRoleFilter !== 'all' ||
+                            userStatusFilter !== 'all'
+                              ? 'rgba(74, 222, 128, 0.22)'
+                              : 'transparent',
+                          color:
+                            userRoleFilter !== 'all' || userStatusFilter !== 'all'
+                              ? '#4ade80'
+                              : 'rgba(255,255,255,0.72)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                        </svg>
+                      </button>
+
+                      {showUserFilterMenu && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            right: 0,
+                            top: '42px',
+                            width: '240px',
+                            zIndex: 80,
+                            background: 'rgba(14, 14, 18, 0.98)',
+                            backdropFilter: 'blur(18px)',
+                            border: '1px solid rgba(255,255,255,0.2)',
+                            borderRadius: '9px',
+                            padding: '12px',
+                            boxShadow: '0 16px 36px rgba(0,0,0,0.85)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '10px'
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'rgba(255,255,255,0.6)' }}>
+                              USER FILTERS
+                            </span>
+                            {(userRoleFilter !== 'all' || userStatusFilter !== 'all') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setUserRoleFilter('all');
+                                  setUserStatusFilter('all');
+                                }}
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  color: '#f87171',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              ROLE
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={userRoleFilter}
+                              onChange={(val) => setUserRoleFilter(val)}
+                              options={[
+                                { value: 'all', label: 'All Roles', dotColor: '#ffffff' },
+                                { value: 'admin', label: 'Admins Only', dotColor: '#fcd34d' },
+                                { value: 'customer', label: 'Customers Only', dotColor: '#60a5fa' }
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              ACCOUNT STATUS
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={userStatusFilter}
+                              onChange={(val) => setUserStatusFilter(val)}
+                              options={[
+                                { value: 'all', label: 'All Statuses', dotColor: '#ffffff' },
+                                { value: 'active', label: 'Active Accounts', dotColor: '#22c55e' },
+                                { value: 'suspended', label: 'Suspended Accounts', dotColor: '#f59e0b' }
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setShowUserFilterMenu(false)}
+                            style={{
+                              padding: '7px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#ffffff',
+                              color: '#000000',
+                              fontSize: '10.5px',
+                              fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            DONE
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
+
+                  {userBannerMsg.text && (
+                    <div
+                      style={{
+                        padding: '10px 14px',
+                        borderRadius: '6px',
+                        marginBottom: '14px',
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        background:
+                          userBannerMsg.type === 'error'
+                            ? 'rgba(239, 68, 68, 0.16)'
+                            : 'rgba(34, 197, 94, 0.14)',
+                        border:
+                          userBannerMsg.type === 'error'
+                            ? '1px solid rgba(239, 68, 68, 0.45)'
+                            : '1px solid rgba(34, 197, 94, 0.45)',
+                        color: userBannerMsg.type === 'error' ? '#fca5a5' : '#86efac'
+                      }}
+                    >
+                      {userBannerMsg.text}
+                    </div>
+                  )}
 
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
                     <thead>
@@ -2308,60 +2814,113 @@ export default function AdminDashboardPage() {
                         <th style={{ padding: '12px 12px' }}>Email</th>
                         <th style={{ padding: '12px 12px' }}>Birthdate / Age / Gender</th>
                         <th style={{ padding: '12px 12px' }}>Complete Address</th>
-                        <th style={{ padding: '12px 12px' }}>Role</th>
-                        <th style={{ padding: '12px 12px' }}>Action</th>
+                        <th style={{ padding: '12px 12px' }}>Role &amp; Status</th>
+                        <th style={{ padding: '12px 12px' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredUsers.map((u) => (
-                        <tr key={u.id} style={{ borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                          <td style={{ padding: '12px 12px', fontWeight: 700 }}>{u.name}</td>
-                          <td style={{ padding: '12px 12px', color: 'rgba(255,255,255,0.75)' }}>
-                            {u.email}
-                          </td>
-                          <td style={{ padding: '12px 12px', color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
-                            {u.birthdate || '—'} {u.age ? `(${u.age} yrs)` : ''} {u.gender ? `• ${u.gender}` : ''}
-                          </td>
-                          <td style={{ padding: '12px 12px', color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
-                            {u.address || '—'}
-                          </td>
-                          <td style={{ padding: '12px 12px' }}>
-                            <span
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: '4px',
-                                background:
-                                  u.role === 'admin' ? '#ffffff' : 'rgba(255,255,255,0.08)',
-                                color: u.role === 'admin' ? '#000000' : '#ffffff',
-                                fontSize: '10px',
-                                fontWeight: 800,
-                                letterSpacing: '1px',
-                                textTransform: 'uppercase'
-                              }}
-                            >
-                              {u.role === 'admin' ? 'ADMIN' : 'CUSTOMER'}
-                            </span>
-                          </td>
-                          <td style={{ padding: '12px 12px' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleRoleToggle(u)}
-                              style={{
-                                padding: '6px 12px',
-                                background: 'rgba(255,255,255,0.06)',
-                                color: '#ffffff',
-                                border: '1px solid rgba(255,255,255,0.22)',
-                                borderRadius: '5px',
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                cursor: 'pointer'
-                              }}
-                            >
-                              Set as {u.role === 'admin' ? 'Customer' : 'Admin'}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {filteredUsers.map((u) => {
+                        const isSuspended = String(u.status || 'active').toLowerCase() === 'suspended';
+                        const isSelf = Number(u.id) === Number(user?.id);
+                        return (
+                          <tr key={u.id} style={{ borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                            <td style={{ padding: '12px 12px', fontWeight: 700 }}>{u.name}</td>
+                            <td style={{ padding: '12px 12px', color: 'rgba(255,255,255,0.75)' }}>
+                              {u.email}
+                            </td>
+                            <td style={{ padding: '12px 12px', color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
+                              {u.birthdate || '—'} {u.age ? `(${u.age} yrs)` : ''} {u.gender ? `• ${u.gender}` : ''}
+                            </td>
+                            <td style={{ padding: '12px 12px', color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
+                              {u.address || '—'}
+                            </td>
+                            <td style={{ padding: '12px 12px' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'flex-start' }}>
+                                <span
+                                  style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '4px',
+                                    background:
+                                      u.role === 'admin' ? '#ffffff' : 'rgba(255,255,255,0.08)',
+                                    color: u.role === 'admin' ? '#000000' : '#ffffff',
+                                    fontSize: '9.5px',
+                                    fontWeight: 800,
+                                    letterSpacing: '1px',
+                                    textTransform: 'uppercase'
+                                  }}
+                                >
+                                  {u.role === 'admin' ? 'ADMIN' : 'CUSTOMER'}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '9.5px',
+                                    fontWeight: 800,
+                                    letterSpacing: '0.8px',
+                                    color: isSuspended ? '#fbbf24' : '#4ade80'
+                                  }}
+                                >
+                                  ● {isSuspended ? 'SUSPENDED' : 'ACTIVE'}
+                                </span>
+                              </div>
+                            </td>
+                            <td style={{ padding: '12px 12px' }}>
+                              <div style={{ display: 'flex', gap: '6px', flexWrap: 'nowrap' }}>
+                                <button
+                                  type="button"
+                                  disabled={isSelf}
+                                  title={isSelf ? 'Cannot suspend your own active admin account' : ''}
+                                  onClick={() => {
+                                    setSuspendTarget(u);
+                                    setSuspendReason('');
+                                  }}
+                                  style={{
+                                    padding: '6px 11px',
+                                    background: isSuspended
+                                      ? 'rgba(34, 197, 94, 0.16)'
+                                      : 'rgba(245, 158, 11, 0.16)',
+                                    color: isSuspended ? '#86efac' : '#fcd34d',
+                                    border: isSuspended
+                                      ? '1px solid rgba(34, 197, 94, 0.45)'
+                                      : '1px solid rgba(245, 158, 11, 0.45)',
+                                    borderRadius: '5px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: isSelf ? 'not-allowed' : 'pointer',
+                                    opacity: isSelf ? 0.4 : 1,
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  {isSuspended ? 'Unsuspend' : 'Suspend'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSelf}
+                                  title={isSelf ? 'Cannot delete your own active admin account' : ''}
+                                  onClick={() => {
+                                    setDeleteTarget(u);
+                                    setDeleteConfirmEmail('');
+                                    setDeleteReason('');
+                                  }}
+                                  style={{
+                                    padding: '6px 11px',
+                                    background: 'rgba(239, 68, 68, 0.16)',
+                                    color: '#fca5a5',
+                                    border: '1px solid rgba(239, 68, 68, 0.45)',
+                                    borderRadius: '5px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: isSelf ? 'not-allowed' : 'pointer',
+                                    opacity: isSelf ? 0.4 : 1,
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2515,6 +3074,38 @@ export default function AdminDashboardPage() {
                 ) {
                   return false;
                 }
+                if (
+                  auditRoleFilter !== 'all' &&
+                  String(log.actor_role || '').toLowerCase() !== auditRoleFilter
+                ) {
+                  return false;
+                }
+                if (auditTimeFilter !== 'all' && log.created_at) {
+                  const d = new Date(log.created_at);
+                  const now = new Date();
+                  if (!isNaN(d.getTime())) {
+                    if (
+                      auditTimeFilter === 'today' &&
+                      (d.getFullYear() !== now.getFullYear() ||
+                        d.getMonth() !== now.getMonth() ||
+                        d.getDate() !== now.getDate())
+                    ) {
+                      return false;
+                    }
+                    if (
+                      auditTimeFilter === 'week' &&
+                      now.getTime() - d.getTime() > 7 * 24 * 60 * 60 * 1000
+                    ) {
+                      return false;
+                    }
+                    if (
+                      auditTimeFilter === 'month' &&
+                      (d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth())
+                    ) {
+                      return false;
+                    }
+                  }
+                }
                 if (auditSearch.trim()) {
                   const q = auditSearch.trim().toLowerCase();
                   return (
@@ -2630,23 +3221,169 @@ export default function AdminDashboardPage() {
                         }}
                       />
 
-                      <input
-                        type="text"
-                        value={auditSearch}
-                        onChange={(e) => setAuditSearch(e.target.value)}
-                        placeholder="Search user, action, order ref, or details..."
-                        style={{
-                          width: '290px',
-                          height: '36px',
-                          padding: '0 12px',
-                          background: 'rgba(255,255,255,0.06)',
-                          border: '1px solid rgba(255,255,255,0.2)',
-                          borderRadius: '6px',
-                          color: '#ffffff',
-                          fontSize: '12px',
-                          boxSizing: 'border-box'
-                        }}
-                      />
+                      {/* Audit Search Bar with Working Filter Icon Popover */}
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          type="text"
+                          value={auditSearch}
+                          onChange={(e) => setAuditSearch(e.target.value)}
+                          placeholder="Search user, action, order ref, or details..."
+                          style={{
+                            width: '305px',
+                            height: '36px',
+                            padding: '0 38px 0 12px',
+                            background: 'rgba(255,255,255,0.06)',
+                            border:
+                              auditTimeFilter !== 'all' || auditRoleFilter !== 'all'
+                                ? '1px solid #4ade80'
+                                : '1px solid rgba(255,255,255,0.2)',
+                            borderRadius: '6px',
+                            color: '#ffffff',
+                            fontSize: '12px',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+                        <button
+                          type="button"
+                          title="Filter Audit Logs by Timeframe & Actor Role"
+                          onClick={() => setShowAuditFilterMenu((prev) => !prev)}
+                          style={{
+                            position: 'absolute',
+                            right: '6px',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            width: '26px',
+                            height: '26px',
+                            borderRadius: '5px',
+                            border: 'none',
+                            background:
+                              showAuditFilterMenu ||
+                              auditTimeFilter !== 'all' ||
+                              auditRoleFilter !== 'all'
+                                ? 'rgba(74, 222, 128, 0.22)'
+                                : 'transparent',
+                            color:
+                              auditTimeFilter !== 'all' || auditRoleFilter !== 'all'
+                                ? '#4ade80'
+                                : 'rgba(255,255,255,0.72)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                          </svg>
+                        </button>
+
+                        {showAuditFilterMenu && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              right: 0,
+                              top: '42px',
+                              width: '240px',
+                              zIndex: 80,
+                              background: 'rgba(14, 14, 18, 0.98)',
+                              backdropFilter: 'blur(18px)',
+                              border: '1px solid rgba(255,255,255,0.2)',
+                              borderRadius: '9px',
+                              padding: '12px',
+                              boxShadow: '0 16px 36px rgba(0,0,0,0.85)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '10px'
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'rgba(255,255,255,0.6)' }}>
+                                AUDIT FILTERS
+                              </span>
+                              {(auditTimeFilter !== 'all' || auditRoleFilter !== 'all') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAuditTimeFilter('all');
+                                    setAuditRoleFilter('all');
+                                  }}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    color: '#f87171',
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Reset
+                                </button>
+                              )}
+                            </div>
+
+                            <div>
+                              <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                                TIMEFRAME
+                              </div>
+                              <CustomDropdown
+                                size="sm"
+                                value={auditTimeFilter}
+                                onChange={(val) => setAuditTimeFilter(val)}
+                                options={[
+                                  { value: 'all', label: 'All Time' },
+                                  { value: 'today', label: 'Today' },
+                                  { value: 'week', label: 'Last 7 Days' },
+                                  { value: 'month', label: 'This Month' }
+                                ]}
+                                style={{ width: '100%', background: '#121216' }}
+                              />
+                            </div>
+
+                            <div>
+                              <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                                ACTOR ROLE
+                              </div>
+                              <CustomDropdown
+                                size="sm"
+                                value={auditRoleFilter}
+                                onChange={(val) => setAuditRoleFilter(val)}
+                                options={[
+                                  { value: 'all', label: 'All Actors', dotColor: '#ffffff' },
+                                  { value: 'admin', label: 'Admins Only', dotColor: '#fcd34d' },
+                                  { value: 'customer', label: 'Customers Only', dotColor: '#60a5fa' }
+                                ]}
+                                style={{ width: '100%', background: '#121216' }}
+                              />
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => setShowAuditFilterMenu(false)}
+                              style={{
+                                padding: '7px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: '#ffffff',
+                                color: '#000000',
+                                fontSize: '10.5px',
+                                fontWeight: 800,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              DONE
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     <button
@@ -2798,6 +3535,317 @@ export default function AdminDashboardPage() {
           </>
         )}
       </div>
+
+      {/* SUSPEND / UNSUSPEND ACCOUNT MODAL */}
+      {suspendTarget && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(0, 0, 0, 0.78)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px'
+          }}
+        >
+          <form
+            onSubmit={handleConfirmSuspend}
+            style={{
+              width: '100%',
+              maxWidth: '460px',
+              background: '#111115',
+              border:
+                String(suspendTarget.status || 'active') === 'suspended'
+                  ? '1px solid rgba(34, 197, 94, 0.45)'
+                  : '1px solid rgba(245, 158, 11, 0.45)',
+              borderRadius: '12px',
+              padding: '24px 26px',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.85)',
+              color: '#ffffff'
+            }}
+          >
+            <div
+              style={{
+                fontSize: '10px',
+                fontWeight: 800,
+                letterSpacing: '2px',
+                color:
+                  String(suspendTarget.status || 'active') === 'suspended'
+                    ? '#4ade80'
+                    : '#fbbf24',
+                marginBottom: '6px'
+              }}
+            >
+              {String(suspendTarget.status || 'active') === 'suspended'
+                ? 'REACTIVATE ACCOUNT'
+                : 'SUSPEND ACCOUNT'}
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 800 }}>
+              {String(suspendTarget.status || 'active') === 'suspended'
+                ? `Unsuspend ${suspendTarget.name}?`
+                : `Suspend ${suspendTarget.name}?`}
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '12.5px', color: 'rgba(255,255,255,0.68)', lineHeight: 1.5 }}>
+              {String(suspendTarget.status || 'active') === 'suspended'
+                ? `Restoring this account will re-enable login access and send a reactivation email to `
+                : `Suspending this account will immediately block sign-in access and send a suspension notice email to `}
+              <strong style={{ color: '#ffffff' }}>{suspendTarget.email}</strong>.
+            </p>
+
+            {String(suspendTarget.status || 'active') !== 'suspended' && (
+              <div style={{ marginBottom: '16px' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    letterSpacing: '1.2px',
+                    color: 'rgba(255,255,255,0.7)',
+                    marginBottom: '6px'
+                  }}
+                >
+                  REASON FOR SUSPENSION (INCLUDED IN EMAIL)
+                </label>
+                <input
+                  type="text"
+                  value={suspendReason}
+                  onChange={(e) => setSuspendReason(e.target.value)}
+                  placeholder="e.g. Suspicious order activity / Policy violation"
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.22)',
+                    borderRadius: '6px',
+                    color: '#ffffff',
+                    fontSize: '12.5px',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                disabled={userActionBusy}
+                onClick={() => setSuspendTarget(null)}
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: '6px',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  background: 'transparent',
+                  color: '#ffffff',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                CANCEL
+              </button>
+              <button
+                type="submit"
+                disabled={userActionBusy}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background:
+                    String(suspendTarget.status || 'active') === 'suspended'
+                      ? '#22c55e'
+                      : '#f59e0b',
+                  color: '#000000',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  letterSpacing: '0.8px',
+                  cursor: userActionBusy ? 'wait' : 'pointer'
+                }}
+              >
+                {userActionBusy
+                  ? 'PROCESSING...'
+                  : String(suspendTarget.status || 'active') === 'suspended'
+                    ? 'CONFIRM UNSUSPEND & EMAIL'
+                    : 'CONFIRM SUSPEND & EMAIL'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* DELETE ACCOUNT MODAL (REQUIRES TYPING EXACT USER EMAIL TO CONFIRM) */}
+      {deleteTarget && (() => {
+        const emailMatches =
+          deleteConfirmEmail.trim().toLowerCase() ===
+          String(deleteTarget.email || '').trim().toLowerCase();
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(0, 0, 0, 0.82)',
+              backdropFilter: 'blur(8px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px'
+            }}
+          >
+            <form
+              onSubmit={handleConfirmDeleteUser}
+              style={{
+                width: '100%',
+                maxWidth: '480px',
+                background: '#111115',
+                border: '1px solid rgba(239, 68, 68, 0.5)',
+                borderRadius: '12px',
+                padding: '24px 26px',
+                boxShadow: '0 24px 60px rgba(0, 0, 0, 0.9)',
+                color: '#ffffff'
+              }}
+            >
+              <div
+                style={{
+                  fontSize: '10px',
+                  fontWeight: 800,
+                  letterSpacing: '2px',
+                  color: '#f87171',
+                  marginBottom: '6px'
+                }}
+              >
+                PERMANENT ACCOUNT DELETION
+              </div>
+              <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 800 }}>
+                Delete {deleteTarget.name}?
+              </h3>
+              <p style={{ margin: '0 0 14px', fontSize: '12.5px', color: 'rgba(255,255,255,0.68)', lineHeight: 1.5 }}>
+                This permanently removes the account from Turso &amp; Supabase Auth and sends a deletion notice email to{' '}
+                <strong style={{ color: '#fca5a5' }}>{deleteTarget.email}</strong>. This action cannot be undone.
+              </p>
+
+              <div style={{ marginBottom: '12px' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    letterSpacing: '1.1px',
+                    color: 'rgba(255,255,255,0.7)',
+                    marginBottom: '6px'
+                  }}
+                >
+                  REASON (OPTIONAL — INCLUDED IN EMAIL)
+                </label>
+                <input
+                  type="text"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="e.g. User requested deletion / Duplicate account"
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    borderRadius: '6px',
+                    color: '#ffffff',
+                    fontSize: '12px',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    letterSpacing: '1px',
+                    color: 'rgba(255,255,255,0.8)',
+                    marginBottom: '6px'
+                  }}
+                >
+                  TYPE <span style={{ color: '#fca5a5', userSelect: 'all' }}>{deleteTarget.email}</span> TO CONFIRM *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={deleteConfirmEmail}
+                  onChange={(e) => setDeleteConfirmEmail(e.target.value)}
+                  placeholder={deleteTarget.email}
+                  autoComplete="off"
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    background: 'rgba(255,255,255,0.06)',
+                    border: !deleteConfirmEmail
+                      ? '1.5px solid rgba(255,255,255,0.22)'
+                      : emailMatches
+                        ? '1.5px solid #22c55e'
+                        : '1.5px solid #ef4444',
+                    borderRadius: '6px',
+                    color: '#ffffff',
+                    fontSize: '12.5px',
+                    boxSizing: 'border-box'
+                  }}
+                />
+                {deleteConfirmEmail && (
+                  <div
+                    style={{
+                      marginTop: '5px',
+                      fontSize: '10.5px',
+                      fontWeight: 600,
+                      color: emailMatches ? '#4ade80' : '#f87171'
+                    }}
+                  >
+                    {emailMatches ? '● Email confirmed — ready to delete' : '● Email does not match'}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  disabled={userActionBusy}
+                  onClick={() => setDeleteTarget(null)}
+                  style={{
+                    padding: '9px 16px',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    background: 'transparent',
+                    color: '#ffffff',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  CANCEL
+                </button>
+                <button
+                  type="submit"
+                  disabled={!emailMatches || userActionBusy}
+                  style={{
+                    padding: '9px 18px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: emailMatches ? '#ef4444' : 'rgba(239, 68, 68, 0.25)',
+                    color: emailMatches ? '#ffffff' : 'rgba(255,255,255,0.45)',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    letterSpacing: '0.8px',
+                    cursor: emailMatches && !userActionBusy ? 'pointer' : 'not-allowed'
+                  }}
+                >
+                  {userActionBusy ? 'DELETING...' : 'PERMANENTLY DELETE & EMAIL'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -22,7 +22,7 @@ export async function updateProductHandler(request) {
   try {
     const actor = getUserFromRequest(request);
     const body = await request.json();
-    const { productId, title, category, price, variants } = body || {};
+    const { productId, title, category, color, price, variants } = body || {};
 
     if (!productId) {
       return NextResponse.json({ error: 'productId is required.' }, { status: 400 });
@@ -32,6 +32,7 @@ export async function updateProductHandler(request) {
       productId,
       title,
       category,
+      color,
       price,
       variants
     });
@@ -68,7 +69,7 @@ export async function createProductHandler(request) {
   try {
     const actor = getUserFromRequest(request);
     const body = await request.json();
-    const { title, category, price, imageUrl, description, stockPerSize } = body || {};
+    const { title, category, color, price, imageUrl, description, stockPerSize } = body || {};
 
     if (!title) {
       return NextResponse.json({ error: 'Product title is required.' }, { status: 400 });
@@ -77,6 +78,7 @@ export async function createProductHandler(request) {
     const created = await addCustomProduct({
       title,
       category,
+      color,
       price,
       imageUrl,
       description,

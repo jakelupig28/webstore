@@ -138,3 +138,45 @@ export async function syncSupabaseUserProfile({ email, password = null, metadata
     return { error: err?.message || 'Supabase profile sync skipped' };
   }
 }
+
+export async function suspendSupabaseUserByEmail(email, suspended = true) {
+  const admin = getSupabaseAdminClient();
+  if (!admin || !email) return { skipped: true };
+
+  try {
+    const { data, error } = await admin.auth.admin.listUsers({ perPage: 200 });
+    if (error || !data?.users) return { skipped: true };
+    const matched = data.users.find(
+      (u) => String(u.email || '').toLowerCase() === String(email).trim().toLowerCase()
+    );
+    if (!matched) return { skipped: true };
+
+    const { error: banErr } = await admin.auth.admin.updateUserById(matched.id, {
+      ban_duration: suspended ? '876000h' : 'none'
+    });
+    if (banErr) return { error: banErr.message };
+    return { synced: true };
+  } catch (err) {
+    return { error: err?.message || 'Supabase suspend skipped' };
+  }
+}
+
+export async function deleteSupabaseUserByEmail(email) {
+  const admin = getSupabaseAdminClient();
+  if (!admin || !email) return { skipped: true };
+
+  try {
+    const { data, error } = await admin.auth.admin.listUsers({ perPage: 200 });
+    if (error || !data?.users) return { skipped: true };
+    const matched = data.users.find(
+      (u) => String(u.email || '').toLowerCase() === String(email).trim().toLowerCase()
+    );
+    if (!matched) return { skipped: true };
+
+    const { error: delErr } = await admin.auth.admin.deleteUser(matched.id);
+    if (delErr) return { error: delErr.message };
+    return { deleted: true };
+  } catch (err) {
+    return { error: err?.message || 'Supabase delete skipped' };
+  }
+}
