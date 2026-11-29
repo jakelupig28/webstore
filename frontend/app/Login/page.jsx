@@ -18,12 +18,31 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
-  const [resetMessage, setResetMessage] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetStatus, setResetStatus] = useState({ type: '', text: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
+      // Forward any Supabase recovery redirect landing on /Login to /ResetPassword
+      const hash = window.location.hash || '';
+      const search = window.location.search || '';
+      if (
+        hash.includes('type=recovery') ||
+        hash.includes('access_token=') ||
+        search.includes('token_hash=') ||
+        search.includes('type=recovery')
+      ) {
+        window.location.replace(`/ResetPassword${search}${hash}`);
+        return;
+      }
+
+      const params = new URLSearchParams(search);
+      if (params.get('forgot') === '1') {
+        setForgotMode(true);
+      }
+
       const savedEmail = localStorage.getItem('laro_remember_email');
       const savedRole = localStorage.getItem('laro_remember_role');
       if (savedEmail) {
@@ -81,19 +100,37 @@ export default function LoginPage() {
 
   const handleForgotSubmit = async (e) => {
     e.preventDefault();
-    if (!resetEmail.trim()) return;
+    const cleaned = resetEmail.trim();
+    if (!cleaned) return;
+    setResetBusy(true);
+    setResetStatus({ type: '', text: '' });
     try {
       const res = await fetch('/api/auth/forgot-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: resetEmail.trim() })
+        body: JSON.stringify({ email: cleaned })
       });
       const data = await res.json();
-      setResetMessage(
-        data.message || `Password recovery instructions have been sent to ${resetEmail.trim()}.`
-      );
+      if (!res.ok) {
+        setResetStatus({
+          type: 'error',
+          text: data.error || 'Could not send reset email. Please check your address and try again.'
+        });
+        return;
+      }
+      setResetStatus({
+        type: 'success',
+        text:
+          data.message ||
+          `Password recovery link sent to ${cleaned}. Please check your inbox and spam folder.`
+      });
     } catch {
-      setResetMessage(`Password recovery instructions have been sent to ${resetEmail.trim()}.`);
+      setResetStatus({
+        type: 'error',
+        text: 'Network error while sending reset link. Please try again.'
+      });
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -252,19 +289,26 @@ export default function LoginPage() {
               Enter your registered email address and we&apos;ll send you a password reset link.
             </p>
 
-            {resetMessage && (
+            {resetStatus.text && (
               <div
                 style={{
-                  background: 'rgba(34, 197, 94, 0.16)',
-                  border: '1px solid rgba(34, 197, 94, 0.45)',
-                  color: '#86efac',
+                  background:
+                    resetStatus.type === 'error'
+                      ? 'rgba(239, 68, 68, 0.16)'
+                      : 'rgba(34, 197, 94, 0.16)',
+                  border:
+                    resetStatus.type === 'error'
+                      ? '1px solid rgba(239, 68, 68, 0.45)'
+                      : '1px solid rgba(34, 197, 94, 0.45)',
+                  color: resetStatus.type === 'error' ? '#fca5a5' : '#86efac',
                   padding: '9px 12px',
                   borderRadius: '6px',
                   fontSize: '12px',
+                  lineHeight: 1.45,
                   textAlign: 'center'
                 }}
               >
-                {resetMessage}
+                {resetStatus.text}
               </div>
             )}
 
@@ -292,10 +336,11 @@ export default function LoginPage() {
 
             <button
               type="submit"
+              disabled={resetBusy}
               style={{
                 width: '100%',
                 height: fieldHeight,
-                background: '#ffffff',
+                background: resetBusy ? 'rgba(255,255,255,0.55)' : '#ffffff',
                 color: '#000000',
                 border: 'none',
                 borderRadius: '6px',
@@ -303,17 +348,17 @@ export default function LoginPage() {
                 fontWeight: 800,
                 letterSpacing: '1.8px',
                 textTransform: 'uppercase',
-                cursor: 'pointer'
+                cursor: resetBusy ? 'wait' : 'pointer'
               }}
             >
-              SEND RESET LINK
+              {resetBusy ? 'SENDING RESET LINK...' : 'SEND RESET LINK'}
             </button>
 
             <button
               type="button"
               onClick={() => {
                 setForgotMode(false);
-                setResetMessage('');
+                setResetStatus({ type: '', text: '' });
               }}
               style={{
                 width: '100%',

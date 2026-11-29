@@ -47,6 +47,16 @@ const nextConfig = {
       { protocol: 'https', hostname: 'tmptempcloudstorage.io' }
     ]
   },
+  webpack: (config, { isServer }) => {
+    if (!isServer) {
+      config.resolve.fallback = {
+        ...config.resolve.fallback,
+        fs: false,
+        stream: false
+      };
+    }
+    return config;
+  },
   async rewrites() {
     return [
       { source: '/collections', destination: '/Collections' },
@@ -59,6 +69,8 @@ const nextConfig = {
       { source: '/checkout', destination: '/Checkout' },
       { source: '/login', destination: '/Login' },
       { source: '/register', destination: '/Register' },
+      { source: '/reset-password', destination: '/ResetPassword' },
+      { source: '/resetpassword', destination: '/ResetPassword' },
       { source: '/admin', destination: '/Admin' },
       { source: '/orders', destination: '/Orders' }
     ];

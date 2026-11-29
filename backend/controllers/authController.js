@@ -7,15 +7,24 @@ import {
   createAuditLog,
   getDatabaseStatus
 } from '../db/db';
-import { hashPassword, verifyPassword, createSessionToken, getUserFromRequest } from '../auth/auth';
+import {
+  hashPassword,
+  verifyPassword,
+  createSessionToken,
+  getUserFromRequest,
+  createPasswordResetToken,
+  verifyPasswordResetToken
+} from '../auth/auth';
 import {
   isSupabaseConfigured,
   signUpWithSupabase,
   signInWithSupabase,
   sendPasswordResetWithSupabase,
+  verifyAndResetSupabasePassword,
   syncSupabaseUserProfile,
   getSupabaseAuthStatus
 } from '../auth/supabase';
+import { isMailjetConfigured, sendPasswordResetEmail } from '../auth/mailer';
 
 function extractIp(request) {
   return (
@@ -407,46 +416,234 @@ export async function handleLogout(request) {
   return response;
 }
 
+function resolveSiteOrigin(request) {
+  const originHeader = request.headers.get('origin');
+  if (originHeader && /^https?:\/\//i.test(originHeader)) {
+    return originHeader.replace(/\/+$/, '');
+  }
+  const forwardedHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+  const forwardedProto = request.headers.get('x-forwarded-proto') || (forwardedHost?.includes('localhost') ? 'http' : 'https');
+  if (forwardedHost) {
+    return `${forwardedProto}://${forwardedHost}`.replace(/\/+$/, '');
+  }
+  return 'https://larosports.vercel.app';
+}
+
 export async function handleForgotPassword(request) {
   try {
     const body = await request.json();
-    const { email } = body || {};
+    const rawEmail = String(body?.email || '').trim().toLowerCase();
 
-    if (!email) {
-      return NextResponse.json({ error: 'Email address is required.' }, { status: 400 });
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      return NextResponse.json({ error: 'Please enter a valid email address.' }, { status: 400 });
     }
 
+    const dbUser = await findUserByEmail(rawEmail);
+    const siteOrigin = resolveSiteOrigin(request);
+    const resetPageUrl = `${siteOrigin}/ResetPassword`;
+
     await createAuditLog({
-      actorName: email,
-      actorEmail: email,
-      actorRole: 'customer',
+      actorId: dbUser?.id || null,
+      actorName: dbUser?.name || rawEmail,
+      actorEmail: rawEmail,
+      actorRole: dbUser?.role || 'customer',
       action: 'PASSWORD_RESET_REQUESTED',
       category: 'auth',
-      target: email,
-      details: `Password reset requested via ${isSupabaseConfigured() ? 'Supabase Auth' : 'local'}`,
+      target: rawEmail,
+      details: `Password reset requested (redirect: ${resetPageUrl})`,
       ipAddress: extractIp(request)
     });
 
+    // 1. Primary path: Supabase Auth recovery email (uses your configured Mailjet SMTP)
     if (isSupabaseConfigured()) {
-      const origin = request.headers.get('origin') || '';
-      const res = await sendPasswordResetWithSupabase(email, origin ? `${origin}/Login` : undefined);
-      if (res.error) {
-        return NextResponse.json({ error: res.error }, { status: 400 });
+      const sbRes = await sendPasswordResetWithSupabase(rawEmail, resetPageUrl);
+      if (!sbRes.error) {
+        return NextResponse.json({
+          success: true,
+          provider: 'supabase',
+          message: `Password reset link sent to ${rawEmail}. Check your inbox (and spam folder) to set a new password.`
+        });
       }
-      return NextResponse.json({
-        success: true,
-        provider: 'supabase',
-        message: `Password reset email sent to ${email} via Supabase Auth.`
+
+      // If Supabase rejected (e.g. rate limit), fall back to Mailjet direct signed reset link if available
+      if (dbUser && isMailjetConfigured()) {
+        const signedToken = createPasswordResetToken(dbUser);
+        const mailRes = await sendPasswordResetEmail({
+          toEmail: dbUser.email,
+          toName: dbUser.name,
+          resetUrl: `${resetPageUrl}?token=${encodeURIComponent(signedToken)}`
+        });
+        if (mailRes.sent) {
+          return NextResponse.json({
+            success: true,
+            provider: 'mailjet',
+            message: `Password reset link sent to ${rawEmail}. Check your inbox to set a new password.`
+          });
+        }
+      }
+
+      return NextResponse.json(
+        { error: sbRes.error || 'Unable to send reset email right now. Please try again shortly.' },
+        { status: 400 }
+      );
+    }
+
+    // 2. Fallback path when Supabase is not configured: signed single-use token via Mailjet
+    if (dbUser && isMailjetConfigured()) {
+      const signedToken = createPasswordResetToken(dbUser);
+      const mailRes = await sendPasswordResetEmail({
+        toEmail: dbUser.email,
+        toName: dbUser.name,
+        resetUrl: `${resetPageUrl}?token=${encodeURIComponent(signedToken)}`
       });
+      if (mailRes.sent) {
+        return NextResponse.json({
+          success: true,
+          provider: 'mailjet',
+          message: `Password reset link sent to ${rawEmail}. Check your inbox to set a new password.`
+        });
+      }
     }
 
     return NextResponse.json({
       success: true,
       provider: 'local',
-      message: `If an account exists for ${email}, password recovery instructions have been queued.`
+      message: `If an account exists for ${rawEmail}, password recovery instructions have been sent.`
     });
   } catch (err) {
     console.error('Forgot password error:', err);
     return NextResponse.json({ error: 'Failed to process password reset.' }, { status: 500 });
+  }
+}
+
+export async function handleResetPassword(request) {
+  try {
+    const body = await request.json();
+    const {
+      newPassword = '',
+      confirmPassword = '',
+      accessToken = '',
+      refreshToken = '',
+      tokenHash = '',
+      token = ''
+    } = body || {};
+
+    if (!newPassword || String(newPassword).length < 8) {
+      return NextResponse.json(
+        { error: 'New password must be at least 8 characters long.' },
+        { status: 400 }
+      );
+    }
+
+    if (confirmPassword && newPassword !== confirmPassword) {
+      return NextResponse.json(
+        { error: 'Passwords do not match.' },
+        { status: 400 }
+      );
+    }
+
+    let verifiedEmail = '';
+    let providerUsed = '';
+
+    // Path A: Supabase recovery credentials (from Supabase email link)
+    if (accessToken || tokenHash) {
+      const sbRes = await verifyAndResetSupabasePassword({
+        accessToken,
+        refreshToken,
+        tokenHash,
+        newPassword
+      });
+      if (sbRes.error || !sbRes.email) {
+        return NextResponse.json(
+          { error: sbRes.error || 'Your reset link is invalid or has expired. Please request a new one.' },
+          { status: 400 }
+        );
+      }
+      verifiedEmail = String(sbRes.email).trim().toLowerCase();
+      providerUsed = 'supabase';
+
+      // Keep Turso / MySQL password hash synchronized with Supabase
+      const dbUser = await findUserByEmail(verifiedEmail);
+      if (dbUser) {
+        await updateUserProfile({
+          userId: dbUser.id,
+          name: dbUser.name,
+          birthdate: dbUser.birthdate || '',
+          age: dbUser.age ?? null,
+          gender: dbUser.gender || '',
+          address: dbUser.address || '',
+          passwordHash: hashPassword(newPassword)
+        });
+      }
+    }
+    // Path B: Signed single-use HMAC reset token
+    else if (token) {
+      const payload = verifyPasswordResetToken(token);
+      if (!payload || !payload.email) {
+        return NextResponse.json(
+          { error: 'This reset link is invalid or has expired (30-minute limit). Please request a new one.' },
+          { status: 400 }
+        );
+      }
+
+      const dbUser = await findUserByEmail(payload.email);
+      if (!dbUser) {
+        return NextResponse.json({ error: 'Account no longer exists.' }, { status: 404 });
+      }
+
+      // Single-use check: reject token if password was already changed after token was issued
+      if (payload.pwdSig && String(dbUser.password_hash || '').slice(0, 16) !== payload.pwdSig) {
+        return NextResponse.json(
+          { error: 'This password reset link has already been used. Please request a new one.' },
+          { status: 400 }
+        );
+      }
+
+      verifiedEmail = dbUser.email;
+      providerUsed = 'signed_token';
+
+      await updateUserProfile({
+        userId: dbUser.id,
+        name: dbUser.name,
+        birthdate: dbUser.birthdate || '',
+        age: dbUser.age ?? null,
+        gender: dbUser.gender || '',
+        address: dbUser.address || '',
+        passwordHash: hashPassword(newPassword)
+      });
+
+      if (isSupabaseConfigured()) {
+        await syncSupabaseUserProfile({
+          email: dbUser.email,
+          password: newPassword
+        });
+      }
+    } else {
+      return NextResponse.json(
+        { error: 'Missing password recovery token. Please open the link directly from your email.' },
+        { status: 400 }
+      );
+    }
+
+    const updatedUser = await findUserByEmail(verifiedEmail);
+    await createAuditLog({
+      actorId: updatedUser?.id || null,
+      actorName: updatedUser?.name || verifiedEmail,
+      actorEmail: verifiedEmail,
+      actorRole: updatedUser?.role || 'customer',
+      action: 'PASSWORD_RESET_COMPLETED',
+      category: 'auth',
+      target: verifiedEmail,
+      details: `Password successfully reset via ${providerUsed}`,
+      ipAddress: extractIp(request)
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: 'Your password has been reset successfully. You can now sign in with your new password.'
+    });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    return NextResponse.json({ error: 'Failed to reset password. Please try again.' }, { status: 500 });
   }
 }

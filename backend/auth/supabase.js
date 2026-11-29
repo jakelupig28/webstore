@@ -199,3 +199,69 @@ export async function createSupabaseUserByAdmin({ email, password, metadata = {}
   }
   return await signUpWithSupabase({ email, password, metadata });
 }
+
+export async function verifyAndResetSupabasePassword({
+  accessToken = '',
+  refreshToken = '',
+  tokenHash = '',
+  newPassword
+}) {
+  const url = cleanSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+  if (!url || !anonKey || !isSupabaseConfigured()) {
+    return { error: 'Supabase Auth is not configured.' };
+  }
+
+  // Create an ephemeral client per request so recovery sessions never bleed across requests
+  const ephemeral = createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+
+  try {
+    let verifiedUser = null;
+
+    if (tokenHash) {
+      const { data, error } = await ephemeral.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: 'recovery'
+      });
+      if (error || !data?.user) {
+        return { error: error?.message || 'Invalid or expired password recovery link.' };
+      }
+      verifiedUser = data.user;
+    } else if (accessToken) {
+      const { data: userData, error: userErr } = await ephemeral.auth.getUser(accessToken);
+      if (userErr || !userData?.user) {
+        return { error: userErr?.message || 'Your reset link has expired. Please request a new one.' };
+      }
+      verifiedUser = userData.user;
+
+      if (refreshToken) {
+        await ephemeral.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken
+        });
+      }
+    } else {
+      return { error: 'Missing recovery credentials.' };
+    }
+
+    // Prefer Admin API if service role key is present; otherwise update with the verified recovery session
+    const admin = getSupabaseAdminClient();
+    if (admin && verifiedUser?.id) {
+      const { error: adminErr } = await admin.auth.admin.updateUserById(verifiedUser.id, {
+        password: newPassword
+      });
+      if (adminErr) return { error: adminErr.message };
+      return { success: true, email: verifiedUser.email };
+    }
+
+    const { error: updateErr } = await ephemeral.auth.updateUser({ password: newPassword });
+    if (updateErr) {
+      return { error: updateErr.message };
+    }
+    return { success: true, email: verifiedUser.email };
+  } catch (err) {
+    return { error: err?.message || 'Failed to verify password recovery session.' };
+  }
+}

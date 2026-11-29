@@ -76,3 +76,37 @@ export function getUserFromRequest(request) {
   return verifySessionToken(token);
 }
 
+export function createPasswordResetToken(user) {
+  const payload = {
+    purpose: 'password_reset',
+    id: user.id,
+    email: String(user.email || '').trim().toLowerCase(),
+    pwdSig: String(user.password_hash || '').slice(0, 16),
+    exp: Date.now() + 1000 * 60 * 30 // 30 minutes
+  };
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', SECRET_KEY)
+    .update(`reset:${data}`)
+    .digest('base64url');
+  return `${data}.${signature}`;
+}
+
+export function verifyPasswordResetToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [data, signature] = token.split('.');
+  const expectedSig = crypto
+    .createHmac('sha256', SECRET_KEY)
+    .update(`reset:${data}`)
+    .digest('base64url');
+  if (signature !== expectedSig) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (payload.purpose !== 'password_reset') return null;
+    if (!payload.exp || Date.now() > payload.exp) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+

@@ -160,3 +160,27 @@ export async function sendAccountDeletedEmail({ toEmail, toName, reason = '' }) 
     })
   });
 }
+
+export async function sendPasswordResetEmail({ toEmail, toName, resetUrl }) {
+  return await sendViaMailjet({
+    toEmail,
+    toName,
+    subject: 'LARO SPORTS™ — Reset Your Password',
+    textBody: `Hi ${toName || 'Customer'},\n\nWe received a request to reset the password for your LARO SPORTS™ account (${toEmail}).\n\nOpen this link within 30 minutes to choose a new password:\n${resetUrl}\n\nIf you did not request a password reset, you can safely ignore this email.\n\n— LARO SPORTS™`,
+    htmlBody: wrapEmailTemplate({
+      badgeText: 'Password Recovery',
+      badgeColor: '#18181b',
+      heading: 'Reset Your LARO SPORTS™ Password',
+      bodyHtml: `
+        <p>Hi <strong>${toName || 'Customer'}</strong>,</p>
+        <p>We received a request to reset the password for your LARO SPORTS™ account (<strong>${toEmail}</strong>).</p>
+        <div style="text-align:center;margin:24px 0;">
+          <a href="${resetUrl}" style="display:inline-block;padding:13px 28px;background:#ffffff;color:#000000;font-weight:800;font-size:12px;letter-spacing:1.6px;text-transform:uppercase;text-decoration:none;border-radius:6px;">
+            RESET PASSWORD
+          </a>
+        </div>
+        <p style="font-size:12px;color:#9ca3af;">This link expires in <strong>30 minutes</strong> and can only be used once. If you didn&apos;t request this, you can safely ignore this email.</p>
+      `
+    })
+  });
+}
