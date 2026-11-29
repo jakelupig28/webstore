@@ -49,26 +49,31 @@ export default function AdminDashboardPage() {
   const [auditCategoryFilter, setAuditCategoryFilter] = useState('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [showAuditFilterMenu, setShowAuditFilterMenu] = useState(false);
-  const [auditTimeFilter, setAuditTimeFilter] = useState('all'); // 'all' | 'today' | 'week' | 'month'
-  const [auditRoleFilter, setAuditRoleFilter] = useState('all'); // 'all' | 'admin' | 'customer'
+  const [auditTimeFilter, setAuditTimeFilter] = useState('all'); // 'all' | 'today' | 'yesterday' | 'week' | 'last30' | 'month'
+  const [auditRoleFilter, setAuditRoleFilter] = useState('all'); // 'all' | 'admin' | 'customer' | 'system'
+  const [auditActionGroup, setAuditActionGroup] = useState('all'); // 'all' | 'auth' | 'profile' | 'orders' | 'inventory' | 'moderation'
   const [loading, setLoading] = useState(true);
 
-  // Order Filters & Search with Date Filter Icon Popover
+  // Order Filters & Search with Expanded Filter Icon Popover
   const [orderSearch, setOrderSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [showDateFilterMenu, setShowDateFilterMenu] = useState(false);
-  const [dateFilterType, setDateFilterType] = useState('all'); // 'all' | 'days' | 'weeks' | 'month' | 'years' | 'specific'
+  const [dateFilterType, setDateFilterType] = useState('all'); // 'all' | 'days' | 'yesterday' | 'weeks' | 'last30' | 'month' | 'last_month' | 'years' | 'specific'
   const [specificDate, setSpecificDate] = useState('');
+  const [orderPaymentFilter, setOrderPaymentFilter] = useState('all'); // 'all' | 'cod' | 'gcash' | 'bank' | 'paymongo'
+  const [orderSort, setOrderSort] = useState('newest'); // 'newest' | 'oldest' | 'amount_desc' | 'amount_asc'
 
   // Sales Report Export States
   const [exportingType, setExportingType] = useState(null); // 'xlsx' | 'pdf' | 'docx'
   const [exportScope, setExportScope] = useState('filtered'); // 'filtered' | 'all'
+  const [exportStatusMsg, setExportStatusMsg] = useState({ type: '', text: '' });
 
   // Store Inventory & Stock Management States
   const [productCategoryFilter, setProductCategoryFilter] = useState('All');
   const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
   const [productColorFilter, setProductColorFilter] = useState('All');
-  const [productSort, setProductSort] = useState('default'); // 'default' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc'
+  const [productPriceFilter, setProductPriceFilter] = useState('all'); // 'all' | 'under_350' | '350_500' | 'over_500'
+  const [productSort, setProductSort] = useState('default'); // 'default' | 'price_asc' | 'price_desc' | 'stock_asc' | 'stock_desc' | 'name_asc' | 'name_desc'
   const [showProductFilterMenu, setShowProductFilterMenu] = useState(false);
   const [productSearch, setProductSearch] = useState('');
   const [editingPriceMap, setEditingPriceMap] = useState({});
@@ -88,6 +93,9 @@ export default function AdminDashboardPage() {
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState('all'); // 'all' | 'admin' | 'customer'
   const [userStatusFilter, setUserStatusFilter] = useState('all'); // 'all' | 'active' | 'suspended'
+  const [userGenderFilter, setUserGenderFilter] = useState('all'); // 'all' | 'Male' | 'Female' | 'Non-Binary' | 'Prefer not to say'
+  const [userJoinedFilter, setUserJoinedFilter] = useState('all'); // 'all' | 'today' | 'week' | 'month' | 'year'
+  const [userSort, setUserSort] = useState('newest'); // 'newest' | 'oldest' | 'name_asc' | 'name_desc'
   const [showUserFilterMenu, setShowUserFilterMenu] = useState(false);
   const [suspendTarget, setSuspendTarget] = useState(null);
   const [suspendReason, setSuspendReason] = useState('');
@@ -100,7 +108,8 @@ export default function AdminDashboardPage() {
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState('customer');
-  const [userActionMsg, setUserActionMsg] = useState('');
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [userActionMsg, setUserActionMsg] = useState({ type: '', text: '' });
 
   const loadAdminData = async () => {
     setLoading(true);
@@ -316,27 +325,26 @@ export default function AdminDashboardPage() {
   // Sales Report Export Handler (XLSX, PDF, DOCX)
   const handleExport = async (format) => {
     setExportingType(format);
+    setExportStatusMsg({ type: '', text: '' });
     try {
-      const ordersToExport = exportScope === 'filtered' ? filteredOrders : orders;
-      if (!ordersToExport || ordersToExport.length === 0) {
-        alert('No orders available to export for the selected filter.');
-        return;
-      }
-      const metrics = {
-        totalSales: totalRevenue,
-        aov: avgOrderValue,
-        completedCount: deliveredCount
-      };
+      const ordersToExport = (exportScope === 'filtered' ? filteredOrders : orders) || [];
       if (format === 'xlsx') {
-        exportSalesReportXLSX(ordersToExport, metrics);
+        exportSalesReportXLSX(ordersToExport);
       } else if (format === 'pdf') {
-        exportSalesReportPDF(ordersToExport, metrics);
+        exportSalesReportPDF(ordersToExport);
       } else if (format === 'docx') {
-        await exportSalesReportDOCX(ordersToExport, metrics);
+        await exportSalesReportDOCX(ordersToExport);
       }
+      setExportStatusMsg({
+        type: 'success',
+        text: `Downloaded ${format.toUpperCase()} sales report (${ordersToExport.length} ${ordersToExport.length === 1 ? 'order' : 'orders'}).`
+      });
     } catch (err) {
       console.error('Export error:', err);
-      alert('Failed to generate export file. Please try again.');
+      setExportStatusMsg({
+        type: 'error',
+        text: `Failed to generate ${format.toUpperCase()} report: ${err?.message || 'Please try again.'}`
+      });
     } finally {
       setExportingType(null);
     }
@@ -469,30 +477,48 @@ export default function AdminDashboardPage() {
 
   const handleCreateUserFromAdmin = async (e) => {
     e.preventDefault();
-    setUserActionMsg('');
+    setUserActionMsg({ type: '', text: '' });
+
+    if (!newUserName.trim() || !newUserEmail.trim() || !newUserPassword) {
+      setUserActionMsg({ type: 'error', text: 'Please fill in full name, email, and password.' });
+      return;
+    }
+
+    if (newUserPassword.length < 8) {
+      setUserActionMsg({ type: 'error', text: 'Password must be at least 8 characters long.' });
+      return;
+    }
+
+    setCreatingUser(true);
     try {
-      const res = await fetch('/api/auth/register', {
+      const res = await fetch('/api/admin/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: newUserName,
-          email: newUserEmail,
+          name: newUserName.trim(),
+          email: newUserEmail.trim(),
           password: newUserPassword,
           role: newUserRole
         })
       });
       const data = await res.json();
       if (!res.ok) {
-        setUserActionMsg(data.error || 'Failed to create user');
+        setUserActionMsg({ type: 'error', text: data.error || 'Failed to create account.' });
         return;
       }
       setNewUserName('');
       setNewUserEmail('');
       setNewUserPassword('');
-      setUserActionMsg(`Created ${data.user.role.toUpperCase()} account: ${data.user.email}`);
+      setNewUserRole('customer');
+      setUserActionMsg({
+        type: 'success',
+        text: `Created ${String(data.user?.role || newUserRole).toUpperCase()} account: ${data.user?.email || ''}`
+      });
       await loadAdminData();
     } catch {
-      setUserActionMsg('Error creating user');
+      setUserActionMsg({ type: 'error', text: 'Network error while creating account.' });
+    } finally {
+      setCreatingUser(false);
     }
   };
 
@@ -531,35 +557,70 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Date filter helper for Orders (Days, Weeks, Month, Years, Specific Date)
+  const parseTimestamp = (ts) => {
+    if (!ts) return null;
+    const raw = String(ts).trim();
+    // Handle SQLite UTC format "YYYY-MM-DD HH:MM:SS"
+    const normalized =
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw;
+    const d = new Date(normalized);
+    return isNaN(d.getTime()) ? null : d;
+  };
+
+  const formatCreatedDate = (ts) => {
+    const d = parseTimestamp(ts);
+    if (!d) return { date: '—', time: '' };
+    return {
+      date: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+      time: d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+    };
+  };
+
+  // Date filter helper for Orders (Today, Yesterday, 7D, 30D, This Month, Last Month, This Year, Specific Date)
   const matchesDateFilter = (createdAt) => {
     if (dateFilterType === 'all') return true;
-    const orderDate = new Date(createdAt);
-    if (isNaN(orderDate.getTime())) return true;
+    const orderDate = parseTimestamp(createdAt);
+    if (!orderDate) return true;
     const now = new Date();
 
     if (dateFilterType === 'days') {
-      // Today (same calendar day or within 24h)
       return (
         orderDate.getFullYear() === now.getFullYear() &&
         orderDate.getMonth() === now.getMonth() &&
         orderDate.getDate() === now.getDate()
       );
     }
+    if (dateFilterType === 'yesterday') {
+      const y = new Date(now);
+      y.setDate(now.getDate() - 1);
+      return (
+        orderDate.getFullYear() === y.getFullYear() &&
+        orderDate.getMonth() === y.getMonth() &&
+        orderDate.getDate() === y.getDate()
+      );
+    }
     if (dateFilterType === 'weeks') {
-      // Last 7 days
       const diffMs = now.getTime() - orderDate.getTime();
       return diffMs >= 0 && diffMs <= 7 * 24 * 60 * 60 * 1000;
     }
+    if (dateFilterType === 'last30') {
+      const diffMs = now.getTime() - orderDate.getTime();
+      return diffMs >= 0 && diffMs <= 30 * 24 * 60 * 60 * 1000;
+    }
     if (dateFilterType === 'month') {
-      // Current month & year
       return (
         orderDate.getFullYear() === now.getFullYear() &&
         orderDate.getMonth() === now.getMonth()
       );
     }
+    if (dateFilterType === 'last_month') {
+      const lm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      return (
+        orderDate.getFullYear() === lm.getFullYear() &&
+        orderDate.getMonth() === lm.getMonth()
+      );
+    }
     if (dateFilterType === 'years') {
-      // Current year
       return orderDate.getFullYear() === now.getFullYear();
     }
     if (dateFilterType === 'specific') {
@@ -575,35 +636,62 @@ export default function AdminDashboardPage() {
   const dateFilterLabel = () => {
     switch (dateFilterType) {
       case 'days':
-        return 'Days (Today)';
+        return 'Today';
+      case 'yesterday':
+        return 'Yesterday';
       case 'weeks':
-        return 'Weeks (7D)';
+        return 'Last 7D';
+      case 'last30':
+        return 'Last 30D';
       case 'month':
-        return 'Month';
+        return 'This Month';
+      case 'last_month':
+        return 'Last Month';
       case 'years':
-        return 'Year';
+        return 'This Year';
       case 'specific':
-        return specificDate ? specificDate : 'Specific Date';
+        return specificDate ? specificDate : 'Date';
       default:
-        return 'All Dates';
+        return 'Filter';
     }
   };
 
-  // Filtered Orders
-  const filteredOrders = orders.filter((o) => {
-    const matchesStatus = statusFilter === 'All' || o.status === statusFilter;
-    if (!matchesStatus) return false;
-    if (!matchesDateFilter(o.created_at)) return false;
+  const hasActiveOrderFilters =
+    dateFilterType !== 'all' || orderPaymentFilter !== 'all' || orderSort !== 'newest';
 
-    const q = orderSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      String(o.order_number || '').toLowerCase().includes(q) ||
-      String(o.customer_name || '').toLowerCase().includes(q) ||
-      String(o.customer_email || '').toLowerCase().includes(q) ||
-      String(o.city || '').toLowerCase().includes(q)
-    );
-  });
+  // Filtered & Sorted Orders
+  const filteredOrders = orders
+    .filter((o) => {
+      const matchesStatus = statusFilter === 'All' || o.status === statusFilter;
+      if (!matchesStatus) return false;
+      if (!matchesDateFilter(o.created_at)) return false;
+
+      if (orderPaymentFilter !== 'all') {
+        const pm = String(o.payment_method || '').toLowerCase();
+        if (orderPaymentFilter === 'cod' && !pm.includes('cod') && !pm.includes('cash')) return false;
+        if (orderPaymentFilter === 'gcash' && !pm.includes('gcash')) return false;
+        if (orderPaymentFilter === 'bank' && !pm.includes('bank')) return false;
+        if (orderPaymentFilter === 'paymongo' && !pm.includes('paymongo') && !pm.includes('card')) return false;
+      }
+
+      const q = orderSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(o.order_number || '').toLowerCase().includes(q) ||
+        String(o.customer_name || '').toLowerCase().includes(q) ||
+        String(o.customer_email || '').toLowerCase().includes(q) ||
+        String(o.city || '').toLowerCase().includes(q) ||
+        String(o.payment_method || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const timeA = parseTimestamp(a.created_at)?.getTime() || 0;
+      const timeB = parseTimestamp(b.created_at)?.getTime() || 0;
+      if (orderSort === 'oldest') return timeA - timeB;
+      if (orderSort === 'amount_desc') return (Number(b.total_amount) || 0) - (Number(a.total_amount) || 0);
+      if (orderSort === 'amount_asc') return (Number(a.total_amount) || 0) - (Number(b.total_amount) || 0);
+      return timeB - timeA;
+    });
 
   // Filtered Products & Stock Calculations
   const getProductTotalStock = (prod) => {
@@ -632,6 +720,9 @@ export default function AdminDashboardPage() {
     (p) => getProductTotalStock(p) > 10
   ).length;
 
+  const hasActiveProductFilters =
+    productColorFilter !== 'All' || productPriceFilter !== 'all' || productSort !== 'default';
+
   const filteredProducts = (products || [])
     .filter((p) => {
       if (productCategoryFilter !== 'All' && p.category !== productCategoryFilter) return false;
@@ -641,6 +732,11 @@ export default function AdminDashboardPage() {
       ) {
         return false;
       }
+      const priceNum = Number(p.price) || 0;
+      if (productPriceFilter === 'under_350' && priceNum >= 350) return false;
+      if (productPriceFilter === '350_500' && (priceNum < 350 || priceNum > 500)) return false;
+      if (productPriceFilter === 'over_500' && priceNum <= 500) return false;
+
       const totalStock = getProductTotalStock(p);
       if (stockFilter === 'in_stock' && totalStock <= 0) return false;
       if (stockFilter === 'low_stock' && (totalStock === 0 || totalStock > 10)) return false;
@@ -659,6 +755,8 @@ export default function AdminDashboardPage() {
       if (productSort === 'price_desc') return (Number(b.price) || 0) - (Number(a.price) || 0);
       if (productSort === 'stock_asc') return getProductTotalStock(a) - getProductTotalStock(b);
       if (productSort === 'stock_desc') return getProductTotalStock(b) - getProductTotalStock(a);
+      if (productSort === 'name_asc') return String(a.title || '').localeCompare(String(b.title || ''));
+      if (productSort === 'name_desc') return String(b.title || '').localeCompare(String(a.title || ''));
       return 0;
     });
 
@@ -671,20 +769,71 @@ export default function AdminDashboardPage() {
   ).length;
   const deliveredCount = orders.filter((o) => o.status === 'Delivered').length;
 
-  const filteredUsers = users.filter((u) => {
-    if (userRoleFilter !== 'all' && String(u.role || 'customer') !== userRoleFilter) return false;
-    const uStatus = String(u.status || 'active').toLowerCase();
-    if (userStatusFilter !== 'all' && uStatus !== userStatusFilter) return false;
+  const hasActiveUserFilters =
+    userRoleFilter !== 'all' ||
+    userStatusFilter !== 'all' ||
+    userGenderFilter !== 'all' ||
+    userJoinedFilter !== 'all' ||
+    userSort !== 'newest';
 
-    const q = userSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      String(u.name || '').toLowerCase().includes(q) ||
-      String(u.email || '').toLowerCase().includes(q) ||
-      String(u.role || '').toLowerCase().includes(q) ||
-      String(u.address || '').toLowerCase().includes(q)
-    );
-  });
+  const filteredUsers = users
+    .filter((u) => {
+      if (userRoleFilter !== 'all' && String(u.role || 'customer') !== userRoleFilter) return false;
+      const uStatus = String(u.status || 'active').toLowerCase();
+      if (userStatusFilter !== 'all' && uStatus !== userStatusFilter) return false;
+      if (
+        userGenderFilter !== 'all' &&
+        String(u.gender || '').toLowerCase() !== userGenderFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (userJoinedFilter !== 'all') {
+        const d = parseTimestamp(u.created_at);
+        const now = new Date();
+        if (!d) return false;
+        if (
+          userJoinedFilter === 'today' &&
+          (d.getFullYear() !== now.getFullYear() ||
+            d.getMonth() !== now.getMonth() ||
+            d.getDate() !== now.getDate())
+        ) {
+          return false;
+        }
+        if (
+          userJoinedFilter === 'week' &&
+          now.getTime() - d.getTime() > 7 * 24 * 60 * 60 * 1000
+        ) {
+          return false;
+        }
+        if (
+          userJoinedFilter === 'month' &&
+          (d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth())
+        ) {
+          return false;
+        }
+        if (userJoinedFilter === 'year' && d.getFullYear() !== now.getFullYear()) {
+          return false;
+        }
+      }
+
+      const q = userSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(u.name || '').toLowerCase().includes(q) ||
+        String(u.email || '').toLowerCase().includes(q) ||
+        String(u.role || '').toLowerCase().includes(q) ||
+        String(u.address || '').toLowerCase().includes(q) ||
+        String(u.gender || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const timeA = parseTimestamp(a.created_at)?.getTime() || 0;
+      const timeB = parseTimestamp(b.created_at)?.getTime() || 0;
+      if (userSort === 'oldest') return timeA - timeB;
+      if (userSort === 'name_asc') return String(a.name || '').localeCompare(String(b.name || ''));
+      if (userSort === 'name_desc') return String(b.name || '').localeCompare(String(a.name || ''));
+      return timeB - timeA;
+    });
 
   return (
     <div
@@ -830,26 +979,6 @@ export default function AdminDashboardPage() {
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('products');
-                    setShowAddProductModal(true);
-                  }}
-                  style={{
-                    padding: '9px 15px',
-                    background: 'rgba(255,255,255,0.08)',
-                    color: '#ffffff',
-                    border: '1px solid rgba(255,255,255,0.25)',
-                    borderRadius: '6px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    letterSpacing: '1px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  + ADD NEW PRODUCT
-                </button>
                 <button
                   type="button"
                   onClick={loadAdminData}
@@ -1063,10 +1192,7 @@ export default function AdminDashboardPage() {
                     <CustomDropdown
                       size="sm"
                       value=""
-                      disabled={
-                        !!exportingType ||
-                        (exportScope === 'filtered' ? filteredOrders.length === 0 : orders.length === 0)
-                      }
+                      disabled={!!exportingType}
                       placeholder={
                         exportingType
                           ? `Exporting ${exportingType.toUpperCase()}...`
@@ -1091,6 +1217,46 @@ export default function AdminDashboardPage() {
                     />
                   </div>
                 </div>
+
+                {exportStatusMsg.text && (
+                  <div
+                    style={{
+                      padding: '9px 14px',
+                      borderRadius: '6px',
+                      marginBottom: '14px',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      background:
+                        exportStatusMsg.type === 'error'
+                          ? 'rgba(239, 68, 68, 0.16)'
+                          : 'rgba(34, 197, 94, 0.14)',
+                      border:
+                        exportStatusMsg.type === 'error'
+                          ? '1px solid rgba(239, 68, 68, 0.45)'
+                          : '1px solid rgba(34, 197, 94, 0.45)',
+                      color: exportStatusMsg.type === 'error' ? '#fca5a5' : '#86efac'
+                    }}
+                  >
+                    <span>{exportStatusMsg.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setExportStatusMsg({ type: '', text: '' })}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'inherit',
+                        fontSize: '12px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
 
                 {/* Status Pills & Search Bar with Built-in Date Filter Icon */}
                 <div
@@ -1132,18 +1298,20 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
 
-                  {/* Search Input with Filter Icon Inside */}
-                  <div style={{ position: 'relative', width: '360px', maxWidth: '100%' }}>
+                  {/* Search Input with Expanded Filter Icon Inside */}
+                  <div style={{ position: 'relative', width: '375px', maxWidth: '100%' }}>
                     <input
                       type="text"
                       value={orderSearch}
                       onChange={(e) => setOrderSearch(e.target.value)}
-                      placeholder="Search Order #, Customer, Email, or City..."
+                      placeholder="Search Order #, Customer, Email, Payment, or City..."
                       style={{
                         width: '100%',
                         padding: '9px 115px 9px 14px',
                         background: 'rgba(255,255,255,0.06)',
-                        border: '1px solid rgba(255,255,255,0.22)',
+                        border: hasActiveOrderFilters
+                          ? '1px solid #4ade80'
+                          : '1px solid rgba(255,255,255,0.22)',
                         borderRadius: '7px',
                         color: '#ffffff',
                         fontSize: '12px',
@@ -1155,7 +1323,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setShowDateFilterMenu((prev) => !prev)}
-                      title="Filter by Days, Weeks, Month, Years, or Specific Date"
+                      title="Filter by Date, Payment Method & Sort Order"
                       style={{
                         position: 'absolute',
                         right: '5px',
@@ -1166,13 +1334,13 @@ export default function AdminDashboardPage() {
                         gap: '5px',
                         padding: '5px 9px',
                         borderRadius: '5px',
-                        border:
-                          dateFilterType !== 'all'
-                            ? '1px solid #ffffff'
-                            : '1px solid rgba(255,255,255,0.18)',
-                        background:
-                          dateFilterType !== 'all' ? '#ffffff' : 'rgba(255,255,255,0.1)',
-                        color: dateFilterType !== 'all' ? '#000000' : '#ffffff',
+                        border: hasActiveOrderFilters
+                          ? '1px solid #4ade80'
+                          : '1px solid rgba(255,255,255,0.18)',
+                        background: hasActiveOrderFilters
+                          ? 'rgba(74, 222, 128, 0.22)'
+                          : 'rgba(255,255,255,0.1)',
+                        color: hasActiveOrderFilters ? '#4ade80' : '#ffffff',
                         fontSize: '10px',
                         fontWeight: 700,
                         cursor: 'pointer'
@@ -1193,95 +1361,101 @@ export default function AdminDashboardPage() {
                       <span>{dateFilterLabel()}</span>
                     </button>
 
-                    {/* Date Filter Popover Dropdown */}
+                    {/* Expanded Order Filter Popover Dropdown */}
                     {showDateFilterMenu && (
                       <div
                         style={{
                           position: 'absolute',
                           right: 0,
                           top: 'calc(100% + 8px)',
-                          width: '270px',
+                          width: '285px',
                           background: 'rgba(14, 14, 18, 0.98)',
                           backdropFilter: 'blur(20px)',
                           border: '1px solid rgba(255,255,255,0.24)',
-                          borderRadius: '8px',
-                          padding: '12px',
+                          borderRadius: '9px',
+                          padding: '13px',
                           boxShadow: '0 18px 40px rgba(0,0,0,0.9)',
-                          zIndex: 100
+                          zIndex: 100,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px'
                         }}
                       >
-                        <div
-                          style={{
-                            fontSize: '10px',
-                            fontWeight: 800,
-                            letterSpacing: '1.4px',
-                            color: 'rgba(255,255,255,0.55)',
-                            textTransform: 'uppercase',
-                            marginBottom: '8px'
-                          }}
-                        >
-                          FILTER BY TIMEFRAME
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 800,
+                              letterSpacing: '1.3px',
+                              color: 'rgba(255,255,255,0.6)',
+                              textTransform: 'uppercase'
+                            }}
+                          >
+                            ORDER FILTERS
+                          </span>
+                          {hasActiveOrderFilters && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDateFilterType('all');
+                                setSpecificDate('');
+                                setOrderPaymentFilter('all');
+                                setOrderSort('newest');
+                              }}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: '#f87171',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Reset All
+                            </button>
+                          )}
                         </div>
 
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                          {[
-                            { id: 'all', label: 'All Time' },
-                            { id: 'days', label: 'Days (Today)' },
-                            { id: 'weeks', label: 'Weeks (Last 7 Days)' },
-                            { id: 'month', label: 'Month (This Month)' },
-                            { id: 'years', label: 'Years (This Year)' },
-                            { id: 'specific', label: 'Specific Date' }
-                          ].map((opt) => {
-                            const active = dateFilterType === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => {
-                                  setDateFilterType(opt.id);
-                                  if (opt.id !== 'specific') {
-                                    setShowDateFilterMenu(false);
-                                  }
-                                }}
-                                style={{
-                                  width: '100%',
-                                  textAlign: 'left',
-                                  padding: '7px 10px',
-                                  borderRadius: '5px',
-                                  border: 'none',
-                                  background: active ? '#ffffff' : 'rgba(255,255,255,0.05)',
-                                  color: active ? '#000000' : '#ffffff',
-                                  fontSize: '11px',
-                                  fontWeight: active ? 800 : 600,
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
+                        <div>
+                          <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                            TIMEFRAME
+                          </div>
+                          <CustomDropdown
+                            size="sm"
+                            value={dateFilterType}
+                            onChange={(val) => setDateFilterType(val)}
+                            options={[
+                              { value: 'all', label: 'All Time' },
+                              { value: 'days', label: 'Today' },
+                              { value: 'yesterday', label: 'Yesterday' },
+                              { value: 'weeks', label: 'Last 7 Days' },
+                              { value: 'last30', label: 'Last 30 Days' },
+                              { value: 'month', label: 'This Month' },
+                              { value: 'last_month', label: 'Last Month' },
+                              { value: 'years', label: 'This Year' },
+                              { value: 'specific', label: 'Specific Date' }
+                            ]}
+                            style={{ width: '100%', background: '#121216' }}
+                          />
                         </div>
 
                         {dateFilterType === 'specific' && (
-                          <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.12)' }}>
+                          <div>
                             <label
                               style={{
                                 display: 'block',
                                 fontSize: '10px',
                                 fontWeight: 700,
-                                color: 'rgba(255,255,255,0.7)',
+                                color: 'rgba(255,255,255,0.65)',
                                 marginBottom: '5px'
                               }}
                             >
-                              SELECT DATE:
+                              SELECT DATE
                             </label>
                             <input
                               type="date"
                               value={specificDate}
-                              onChange={(e) => {
-                                setSpecificDate(e.target.value);
-                                setShowDateFilterMenu(false);
-                              }}
+                              onChange={(e) => setSpecificDate(e.target.value)}
                               style={{
                                 width: '100%',
                                 padding: '7px 10px',
@@ -1296,6 +1470,60 @@ export default function AdminDashboardPage() {
                             />
                           </div>
                         )}
+
+                        <div>
+                          <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                            PAYMENT METHOD
+                          </div>
+                          <CustomDropdown
+                            size="sm"
+                            value={orderPaymentFilter}
+                            onChange={(val) => setOrderPaymentFilter(val)}
+                            options={[
+                              { value: 'all', label: 'All Payment Methods', dotColor: '#ffffff' },
+                              { value: 'cod', label: 'Cash on Delivery (COD)', dotColor: '#f59e0b' },
+                              { value: 'gcash', label: 'GCash', dotColor: '#3b82f6' },
+                              { value: 'bank', label: 'Bank Transfer', dotColor: '#a855f7' },
+                              { value: 'paymongo', label: 'PayMongo / Card', dotColor: '#22c55e' }
+                            ]}
+                            style={{ width: '100%', background: '#121216' }}
+                          />
+                        </div>
+
+                        <div>
+                          <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                            SORT ORDERS
+                          </div>
+                          <CustomDropdown
+                            size="sm"
+                            value={orderSort}
+                            onChange={(val) => setOrderSort(val)}
+                            options={[
+                              { value: 'newest', label: 'Newest First' },
+                              { value: 'oldest', label: 'Oldest First' },
+                              { value: 'amount_desc', label: 'Amount: Highest First' },
+                              { value: 'amount_asc', label: 'Amount: Lowest First' }
+                            ]}
+                            style={{ width: '100%', background: '#121216' }}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowDateFilterMenu(false)}
+                          style={{
+                            padding: '7px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: '#ffffff',
+                            color: '#000000',
+                            fontSize: '10.5px',
+                            fontWeight: 800,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          DONE
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1997,10 +2225,9 @@ export default function AdminDashboardPage() {
                           width: '265px',
                           padding: '8px 38px 8px 12px',
                           background: 'rgba(255,255,255,0.06)',
-                          border:
-                            productColorFilter !== 'All' || productSort !== 'default'
-                              ? '1px solid #4ade80'
-                              : '1px solid rgba(255,255,255,0.22)',
+                          border: hasActiveProductFilters
+                            ? '1px solid #4ade80'
+                            : '1px solid rgba(255,255,255,0.22)',
                           borderRadius: '6px',
                           color: '#ffffff',
                           fontSize: '12px',
@@ -2009,7 +2236,7 @@ export default function AdminDashboardPage() {
                       />
                       <button
                         type="button"
-                        title="Filter by Colorway & Sort"
+                        title="Filter by Colorway, Price Range & Sort Order"
                         onClick={() => setShowProductFilterMenu((prev) => !prev)}
                         style={{
                           position: 'absolute',
@@ -2021,15 +2248,12 @@ export default function AdminDashboardPage() {
                           borderRadius: '5px',
                           border: 'none',
                           background:
-                            showProductFilterMenu ||
-                            productColorFilter !== 'All' ||
-                            productSort !== 'default'
+                            showProductFilterMenu || hasActiveProductFilters
                               ? 'rgba(74, 222, 128, 0.22)'
                               : 'transparent',
-                          color:
-                            productColorFilter !== 'All' || productSort !== 'default'
-                              ? '#4ade80'
-                              : 'rgba(255,255,255,0.72)',
+                          color: hasActiveProductFilters
+                            ? '#4ade80'
+                            : 'rgba(255,255,255,0.72)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -2056,7 +2280,7 @@ export default function AdminDashboardPage() {
                             position: 'absolute',
                             right: 0,
                             top: '42px',
-                            width: '260px',
+                            width: '265px',
                             zIndex: 80,
                             background: 'rgba(14, 14, 18, 0.98)',
                             backdropFilter: 'blur(18px)',
@@ -2073,11 +2297,12 @@ export default function AdminDashboardPage() {
                             <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'rgba(255,255,255,0.6)' }}>
                               INVENTORY FILTERS
                             </span>
-                            {(productColorFilter !== 'All' || productSort !== 'default') && (
+                            {hasActiveProductFilters && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   setProductColorFilter('All');
+                                  setProductPriceFilter('all');
                                   setProductSort('default');
                                 }}
                                 style={{
@@ -2089,7 +2314,7 @@ export default function AdminDashboardPage() {
                                   cursor: 'pointer'
                                 }}
                               >
-                                Reset
+                                Reset All
                               </button>
                             )}
                           </div>
@@ -2116,6 +2341,24 @@ export default function AdminDashboardPage() {
 
                           <div>
                             <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              PRICE RANGE
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={productPriceFilter}
+                              onChange={(val) => setProductPriceFilter(val)}
+                              options={[
+                                { value: 'all', label: 'All Prices' },
+                                { value: 'under_350', label: 'Under ₱350' },
+                                { value: '350_500', label: '₱350 – ₱500' },
+                                { value: 'over_500', label: 'Over ₱500' }
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
                               SORT ORDER
                             </div>
                             <CustomDropdown
@@ -2127,7 +2370,9 @@ export default function AdminDashboardPage() {
                                 { value: 'stock_asc', label: 'Stock: Lowest First' },
                                 { value: 'stock_desc', label: 'Stock: Highest First' },
                                 { value: 'price_asc', label: 'Price: Low to High' },
-                                { value: 'price_desc', label: 'Price: High to Low' }
+                                { value: 'price_desc', label: 'Price: High to Low' },
+                                { value: 'name_asc', label: 'Name: A → Z' },
+                                { value: 'name_desc', label: 'Name: Z → A' }
                               ]}
                               style={{ width: '100%', background: '#121216' }}
                             />
@@ -2612,21 +2857,20 @@ export default function AdminDashboardPage() {
                       REGISTERED ACCOUNTS ({filteredUsers.length})
                     </h4>
 
-                    {/* Users Search Bar with Working Filter Icon Popover */}
+                    {/* Users Search Bar with Expanded Filter Icon Popover */}
                     <div style={{ position: 'relative' }}>
                       <input
                         type="text"
                         value={userSearch}
                         onChange={(e) => setUserSearch(e.target.value)}
-                        placeholder="Filter by name, email, or address..."
+                        placeholder="Filter by name, email, gender, or address..."
                         style={{
-                          width: '260px',
+                          width: '275px',
                           padding: '8px 38px 8px 12px',
                           background: 'rgba(255,255,255,0.06)',
-                          border:
-                            userRoleFilter !== 'all' || userStatusFilter !== 'all'
-                              ? '1px solid #4ade80'
-                              : '1px solid rgba(255,255,255,0.2)',
+                          border: hasActiveUserFilters
+                            ? '1px solid #4ade80'
+                            : '1px solid rgba(255,255,255,0.2)',
                           borderRadius: '6px',
                           color: '#ffffff',
                           fontSize: '12px',
@@ -2635,7 +2879,7 @@ export default function AdminDashboardPage() {
                       />
                       <button
                         type="button"
-                        title="Filter by Role & Account Status"
+                        title="Filter by Role, Status, Gender, Joined Date & Sort"
                         onClick={() => setShowUserFilterMenu((prev) => !prev)}
                         style={{
                           position: 'absolute',
@@ -2647,15 +2891,12 @@ export default function AdminDashboardPage() {
                           borderRadius: '5px',
                           border: 'none',
                           background:
-                            showUserFilterMenu ||
-                            userRoleFilter !== 'all' ||
-                            userStatusFilter !== 'all'
+                            showUserFilterMenu || hasActiveUserFilters
                               ? 'rgba(74, 222, 128, 0.22)'
                               : 'transparent',
-                          color:
-                            userRoleFilter !== 'all' || userStatusFilter !== 'all'
-                              ? '#4ade80'
-                              : 'rgba(255,255,255,0.72)',
+                          color: hasActiveUserFilters
+                            ? '#4ade80'
+                            : 'rgba(255,255,255,0.72)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -2682,7 +2923,7 @@ export default function AdminDashboardPage() {
                             position: 'absolute',
                             right: 0,
                             top: '42px',
-                            width: '240px',
+                            width: '265px',
                             zIndex: 80,
                             background: 'rgba(14, 14, 18, 0.98)',
                             backdropFilter: 'blur(18px)',
@@ -2699,12 +2940,15 @@ export default function AdminDashboardPage() {
                             <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'rgba(255,255,255,0.6)' }}>
                               USER FILTERS
                             </span>
-                            {(userRoleFilter !== 'all' || userStatusFilter !== 'all') && (
+                            {hasActiveUserFilters && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   setUserRoleFilter('all');
                                   setUserStatusFilter('all');
+                                  setUserGenderFilter('all');
+                                  setUserJoinedFilter('all');
+                                  setUserSort('newest');
                                 }}
                                 style={{
                                   background: 'none',
@@ -2715,7 +2959,7 @@ export default function AdminDashboardPage() {
                                   cursor: 'pointer'
                                 }}
                               >
-                                Reset
+                                Reset All
                               </button>
                             )}
                           </div>
@@ -2749,6 +2993,62 @@ export default function AdminDashboardPage() {
                                 { value: 'all', label: 'All Statuses', dotColor: '#ffffff' },
                                 { value: 'active', label: 'Active Accounts', dotColor: '#22c55e' },
                                 { value: 'suspended', label: 'Suspended Accounts', dotColor: '#f59e0b' }
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              GENDER
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={userGenderFilter}
+                              onChange={(val) => setUserGenderFilter(val)}
+                              options={[
+                                { value: 'all', label: 'All Genders' },
+                                { value: 'Male', label: 'Male' },
+                                { value: 'Female', label: 'Female' },
+                                { value: 'Non-Binary', label: 'Non-Binary' },
+                                { value: 'Prefer not to say', label: 'Prefer not to say' }
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              CREATED DATE
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={userJoinedFilter}
+                              onChange={(val) => setUserJoinedFilter(val)}
+                              options={[
+                                { value: 'all', label: 'All Time' },
+                                { value: 'today', label: 'Joined Today' },
+                                { value: 'week', label: 'Joined Last 7 Days' },
+                                { value: 'month', label: 'Joined This Month' },
+                                { value: 'year', label: 'Joined This Year' }
+                              ]}
+                              style={{ width: '100%', background: '#121216' }}
+                            />
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                              SORT ACCOUNTS
+                            </div>
+                            <CustomDropdown
+                              size="sm"
+                              value={userSort}
+                              onChange={(val) => setUserSort(val)}
+                              options={[
+                                { value: 'newest', label: 'Newest Joined First' },
+                                { value: 'oldest', label: 'Oldest Joined First' },
+                                { value: 'name_asc', label: 'Name: A → Z' },
+                                { value: 'name_desc', label: 'Name: Z → A' }
                               ]}
                               style={{ width: '100%', background: '#121216' }}
                             />
@@ -2814,6 +3114,7 @@ export default function AdminDashboardPage() {
                         <th style={{ padding: '12px 12px' }}>Email</th>
                         <th style={{ padding: '12px 12px' }}>Birthdate / Age / Gender</th>
                         <th style={{ padding: '12px 12px' }}>Complete Address</th>
+                        <th style={{ padding: '12px 12px' }}>Created Date</th>
                         <th style={{ padding: '12px 12px' }}>Role &amp; Status</th>
                         <th style={{ padding: '12px 12px' }}>Actions</th>
                       </tr>
@@ -2822,6 +3123,7 @@ export default function AdminDashboardPage() {
                       {filteredUsers.map((u) => {
                         const isSuspended = String(u.status || 'active').toLowerCase() === 'suspended';
                         const isSelf = Number(u.id) === Number(user?.id);
+                        const created = formatCreatedDate(u.created_at);
                         return (
                           <tr key={u.id} style={{ borderTop: '1px solid rgba(255,255,255,0.08)' }}>
                             <td style={{ padding: '12px 12px', fontWeight: 700 }}>{u.name}</td>
@@ -2833,6 +3135,16 @@ export default function AdminDashboardPage() {
                             </td>
                             <td style={{ padding: '12px 12px', color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
                               {u.address || '—'}
+                            </td>
+                            <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                              <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#ffffff' }}>
+                                {created.date}
+                              </div>
+                              {created.time && (
+                                <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.48)', marginTop: '2px' }}>
+                                  {created.time}
+                                </div>
+                              )}
                             </td>
                             <td style={{ padding: '12px 12px' }}>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'flex-start' }}>
@@ -2939,18 +3251,26 @@ export default function AdminDashboardPage() {
                     CREATE USER / ADMIN
                   </h4>
 
-                  {userActionMsg && (
+                  {userActionMsg.text && (
                     <div
                       style={{
-                        padding: '8px 10px',
-                        background: 'rgba(255,255,255,0.08)',
-                        border: '1px solid rgba(255,255,255,0.2)',
+                        padding: '9px 11px',
+                        background:
+                          userActionMsg.type === 'error'
+                            ? 'rgba(239, 68, 68, 0.16)'
+                            : 'rgba(34, 197, 94, 0.14)',
+                        border:
+                          userActionMsg.type === 'error'
+                            ? '1px solid rgba(239, 68, 68, 0.45)'
+                            : '1px solid rgba(34, 197, 94, 0.45)',
+                        color: userActionMsg.type === 'error' ? '#fca5a5' : '#86efac',
                         borderRadius: '6px',
                         fontSize: '11px',
+                        fontWeight: 600,
                         marginBottom: '12px'
                       }}
                     >
-                      {userActionMsg}
+                      {userActionMsg.text}
                     </div>
                   )}
 
@@ -3044,10 +3364,11 @@ export default function AdminDashboardPage() {
                     </div>
                     <button
                       type="submit"
+                      disabled={creatingUser}
                       style={{
                         marginTop: '4px',
                         padding: '11px',
-                        background: '#ffffff',
+                        background: creatingUser ? 'rgba(255,255,255,0.55)' : '#ffffff',
                         color: '#000000',
                         border: 'none',
                         borderRadius: '6px',
@@ -3055,10 +3376,10 @@ export default function AdminDashboardPage() {
                         fontWeight: 800,
                         letterSpacing: '1.5px',
                         textTransform: 'uppercase',
-                        cursor: 'pointer'
+                        cursor: creatingUser ? 'wait' : 'pointer'
                       }}
                     >
-                      + ADD ACCOUNT
+                      {creatingUser ? 'CREATING ACCOUNT...' : '+ ADD ACCOUNT'}
                     </button>
                   </form>
                 </div>
@@ -3067,6 +3388,11 @@ export default function AdminDashboardPage() {
 
             {/* TAB 4: REAL-TIME AUDIT LOGS */}
             {activeTab === 'audit' && (() => {
+              const hasActiveAuditFilters =
+                auditTimeFilter !== 'all' ||
+                auditRoleFilter !== 'all' ||
+                auditActionGroup !== 'all';
+
               const filteredAuditLogs = auditLogs.filter((log) => {
                 if (
                   auditCategoryFilter !== 'all' &&
@@ -3074,16 +3400,40 @@ export default function AdminDashboardPage() {
                 ) {
                   return false;
                 }
-                if (
-                  auditRoleFilter !== 'all' &&
-                  String(log.actor_role || '').toLowerCase() !== auditRoleFilter
-                ) {
-                  return false;
+                if (auditRoleFilter !== 'all') {
+                  const roleVal = String(log.actor_role || 'system').toLowerCase();
+                  if (roleVal !== auditRoleFilter) return false;
+                }
+                if (auditActionGroup !== 'all') {
+                  const act = String(log.action || '').toUpperCase();
+                  const cat = String(log.category || '').toLowerCase();
+                  if (auditActionGroup === 'auth' && cat !== 'auth' && !act.includes('LOGIN') && !act.includes('LOGOUT') && !act.includes('REGISTER')) {
+                    return false;
+                  }
+                  if (auditActionGroup === 'profile' && cat !== 'profile' && !act.includes('PROFILE')) {
+                    return false;
+                  }
+                  if (auditActionGroup === 'orders' && cat !== 'orders' && !act.includes('ORDER')) {
+                    return false;
+                  }
+                  if (auditActionGroup === 'inventory' && cat !== 'inventory' && !act.includes('PRODUCT') && !act.includes('STOCK')) {
+                    return false;
+                  }
+                  if (
+                    auditActionGroup === 'moderation' &&
+                    !act.includes('SUSPEND') &&
+                    !act.includes('DELETE') &&
+                    !act.includes('ROLE') &&
+                    !act.includes('CREATED_USER') &&
+                    !act.includes('REACTIVAT')
+                  ) {
+                    return false;
+                  }
                 }
                 if (auditTimeFilter !== 'all' && log.created_at) {
-                  const d = new Date(log.created_at);
+                  const d = parseTimestamp(log.created_at);
                   const now = new Date();
-                  if (!isNaN(d.getTime())) {
+                  if (d) {
                     if (
                       auditTimeFilter === 'today' &&
                       (d.getFullYear() !== now.getFullYear() ||
@@ -3092,9 +3442,26 @@ export default function AdminDashboardPage() {
                     ) {
                       return false;
                     }
+                    if (auditTimeFilter === 'yesterday') {
+                      const y = new Date(now);
+                      y.setDate(now.getDate() - 1);
+                      if (
+                        d.getFullYear() !== y.getFullYear() ||
+                        d.getMonth() !== y.getMonth() ||
+                        d.getDate() !== y.getDate()
+                      ) {
+                        return false;
+                      }
+                    }
                     if (
                       auditTimeFilter === 'week' &&
                       now.getTime() - d.getTime() > 7 * 24 * 60 * 60 * 1000
+                    ) {
+                      return false;
+                    }
+                    if (
+                      auditTimeFilter === 'last30' &&
+                      now.getTime() - d.getTime() > 30 * 24 * 60 * 60 * 1000
                     ) {
                       return false;
                     }
@@ -3221,7 +3588,7 @@ export default function AdminDashboardPage() {
                         }}
                       />
 
-                      {/* Audit Search Bar with Working Filter Icon Popover */}
+                      {/* Audit Search Bar with Expanded Filter Icon Popover */}
                       <div style={{ position: 'relative' }}>
                         <input
                           type="text"
@@ -3233,10 +3600,9 @@ export default function AdminDashboardPage() {
                             height: '36px',
                             padding: '0 38px 0 12px',
                             background: 'rgba(255,255,255,0.06)',
-                            border:
-                              auditTimeFilter !== 'all' || auditRoleFilter !== 'all'
-                                ? '1px solid #4ade80'
-                                : '1px solid rgba(255,255,255,0.2)',
+                            border: hasActiveAuditFilters
+                              ? '1px solid #4ade80'
+                              : '1px solid rgba(255,255,255,0.2)',
                             borderRadius: '6px',
                             color: '#ffffff',
                             fontSize: '12px',
@@ -3245,7 +3611,7 @@ export default function AdminDashboardPage() {
                         />
                         <button
                           type="button"
-                          title="Filter Audit Logs by Timeframe & Actor Role"
+                          title="Filter Audit Logs by Timeframe, Actor Role & Action Type"
                           onClick={() => setShowAuditFilterMenu((prev) => !prev)}
                           style={{
                             position: 'absolute',
@@ -3257,15 +3623,12 @@ export default function AdminDashboardPage() {
                             borderRadius: '5px',
                             border: 'none',
                             background:
-                              showAuditFilterMenu ||
-                              auditTimeFilter !== 'all' ||
-                              auditRoleFilter !== 'all'
+                              showAuditFilterMenu || hasActiveAuditFilters
                                 ? 'rgba(74, 222, 128, 0.22)'
                                 : 'transparent',
-                            color:
-                              auditTimeFilter !== 'all' || auditRoleFilter !== 'all'
-                                ? '#4ade80'
-                                : 'rgba(255,255,255,0.72)',
+                            color: hasActiveAuditFilters
+                              ? '#4ade80'
+                              : 'rgba(255,255,255,0.72)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -3292,7 +3655,7 @@ export default function AdminDashboardPage() {
                               position: 'absolute',
                               right: 0,
                               top: '42px',
-                              width: '240px',
+                              width: '265px',
                               zIndex: 80,
                               background: 'rgba(14, 14, 18, 0.98)',
                               backdropFilter: 'blur(18px)',
@@ -3309,12 +3672,13 @@ export default function AdminDashboardPage() {
                               <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'rgba(255,255,255,0.6)' }}>
                                 AUDIT FILTERS
                               </span>
-                              {(auditTimeFilter !== 'all' || auditRoleFilter !== 'all') && (
+                              {hasActiveAuditFilters && (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setAuditTimeFilter('all');
                                     setAuditRoleFilter('all');
+                                    setAuditActionGroup('all');
                                   }}
                                   style={{
                                     background: 'none',
@@ -3325,7 +3689,7 @@ export default function AdminDashboardPage() {
                                     cursor: 'pointer'
                                   }}
                                 >
-                                  Reset
+                                  Reset All
                                 </button>
                               )}
                             </div>
@@ -3341,7 +3705,9 @@ export default function AdminDashboardPage() {
                                 options={[
                                   { value: 'all', label: 'All Time' },
                                   { value: 'today', label: 'Today' },
+                                  { value: 'yesterday', label: 'Yesterday' },
                                   { value: 'week', label: 'Last 7 Days' },
+                                  { value: 'last30', label: 'Last 30 Days' },
                                   { value: 'month', label: 'This Month' }
                                 ]}
                                 style={{ width: '100%', background: '#121216' }}
@@ -3359,7 +3725,28 @@ export default function AdminDashboardPage() {
                                 options={[
                                   { value: 'all', label: 'All Actors', dotColor: '#ffffff' },
                                   { value: 'admin', label: 'Admins Only', dotColor: '#fcd34d' },
-                                  { value: 'customer', label: 'Customers Only', dotColor: '#60a5fa' }
+                                  { value: 'customer', label: 'Customers Only', dotColor: '#60a5fa' },
+                                  { value: 'system', label: 'System Events', dotColor: '#a1a1aa' }
+                                ]}
+                                style={{ width: '100%', background: '#121216' }}
+                              />
+                            </div>
+
+                            <div>
+                              <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.55)', marginBottom: '5px' }}>
+                                ACTION TYPE
+                              </div>
+                              <CustomDropdown
+                                size="sm"
+                                value={auditActionGroup}
+                                onChange={(val) => setAuditActionGroup(val)}
+                                options={[
+                                  { value: 'all', label: 'All Actions', dotColor: '#ffffff' },
+                                  { value: 'auth', label: 'Auth & Sessions', dotColor: '#60a5fa' },
+                                  { value: 'profile', label: 'Profile Updates', dotColor: '#22d3ee' },
+                                  { value: 'orders', label: 'Order Events', dotColor: '#f59e0b' },
+                                  { value: 'inventory', label: 'Inventory & Stock', dotColor: '#c084fc' },
+                                  { value: 'moderation', label: 'Account Moderation', dotColor: '#f87171' }
                                 ]}
                                 style={{ width: '100%', background: '#121216' }}
                               />

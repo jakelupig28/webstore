@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
   getAllUsers,
+  findUserByEmail,
+  createUser,
   updateUserRole,
   updateUserStatus,
   deleteUserById,
@@ -8,8 +10,13 @@ import {
   createAuditLog,
   getDatabaseStatus
 } from '../db/db';
-import { getUserFromRequest } from '../auth/auth';
-import { suspendSupabaseUserByEmail, deleteSupabaseUserByEmail } from '../auth/supabase';
+import { hashPassword, getUserFromRequest } from '../auth/auth';
+import {
+  isSupabaseConfigured,
+  createSupabaseUserByAdmin,
+  suspendSupabaseUserByEmail,
+  deleteSupabaseUserByEmail
+} from '../auth/supabase';
 import {
   sendAccountSuspendedEmail,
   sendAccountReactivatedEmail,
@@ -24,6 +31,85 @@ export async function getUsersHandler() {
   } catch (err) {
     console.error('Get users error:', err);
     return NextResponse.json({ error: 'Failed to fetch users.' }, { status: 500 });
+  }
+}
+
+export async function createUserByAdminHandler(request) {
+  try {
+    const actor = getUserFromRequest(request);
+    const body = await request.json();
+    const { name, email, password, role = 'customer', birthdate = '', age = null, gender = '', address = '' } = body || {};
+
+    if (!name || !email || !password) {
+      return NextResponse.json(
+        { error: 'Full name, email, and password are required.' },
+        { status: 400 }
+      );
+    }
+
+    if (String(password).length < 8) {
+      return NextResponse.json(
+        { error: 'Password must be at least 8 characters long.' },
+        { status: 400 }
+      );
+    }
+
+    const existing = await findUserByEmail(email);
+    if (existing) {
+      return NextResponse.json(
+        { error: 'An account with this email already exists.' },
+        { status: 409 }
+      );
+    }
+
+    const validRole = role === 'admin' ? 'admin' : 'customer';
+
+    // Sync new account with Supabase Auth (auto-confirmed via admin key if configured)
+    if (isSupabaseConfigured()) {
+      const sbRes = await createSupabaseUserByAdmin({
+        email,
+        password,
+        metadata: {
+          full_name: String(name).trim(),
+          role: validRole,
+          birthdate: birthdate || '',
+          age: age !== null && age !== '' ? Number(age) : null,
+          gender: gender || '',
+          address: address || ''
+        }
+      });
+      if (sbRes?.error && !String(sbRes.error).toLowerCase().includes('already')) {
+        return NextResponse.json({ error: sbRes.error }, { status: 400 });
+      }
+    }
+
+    const passwordHash = hashPassword(password);
+    const created = await createUser({
+      name: String(name).trim(),
+      email,
+      passwordHash,
+      role: validRole,
+      birthdate: birthdate || '',
+      age: age !== null && age !== '' ? Number(age) : null,
+      gender: gender || '',
+      address: address || ''
+    });
+
+    await createAuditLog({
+      actorId: actor?.id || null,
+      actorName: actor?.name || 'Admin',
+      actorEmail: actor?.email || '',
+      actorRole: actor?.role || 'admin',
+      action: 'ADMIN_CREATED_USER',
+      category: 'users',
+      target: created.email,
+      details: `Created new ${validRole.toUpperCase()} account for ${created.name}`
+    });
+
+    return NextResponse.json({ success: true, user: created });
+  } catch (err) {
+    console.error('Admin create user error:', err);
+    return NextResponse.json({ error: 'Failed to create account.' }, { status: 500 });
   }
 }
 

@@ -23,10 +23,19 @@ export const Navbar = () => {
   const isMobile = windowWidth <= 500;
   const user = authCalls?.user;
   const isCheckout = pathname?.toLowerCase().includes('checkout');
+  const isAdminPage = pathname?.toLowerCase().startsWith('/admin');
   const isHomePage = pathname === '/';
 
   return (
-    <nav style={{ paddingTop: isMobile ? '12px' : '16px' }}>
+    <nav
+      style={{
+        paddingTop: isMobile ? '12px' : '16px',
+        position: isAdminPage ? 'absolute' : 'fixed',
+        top: 0,
+        left: 0,
+        width: '100%'
+      }}
+    >
       <div className="mainNavContainer">
         {/* Mobile slide-in shadow overlay */}
         {isMobile && navCalls.viewMobileNav && (

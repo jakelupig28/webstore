@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
-import 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 import {
   Document,
   Packer,
@@ -50,7 +50,7 @@ const triggerDownload = (blob, filename) => {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  setTimeout(() => URL.revokeObjectURL(url), 2500);
 };
 
 const normalizeOrder = (o) => ({
@@ -67,30 +67,53 @@ const normalizeOrder = (o) => ({
   paymentMethod: o.payment_method || o.paymentMethod || 'COD',
   status: o.status || 'Pending',
   totalAmount: Number(o.total_amount || o.totalAmount || 0),
-  items: o.items || []
+  items: Array.isArray(o.items) ? o.items : []
 });
+
+const formatItemsSummary = (items, separator = '; ') => {
+  if (!Array.isArray(items) || items.length === 0) return 'N/A';
+  return items
+    .map((it) => {
+      const title = it.product_title || it.title || 'Item';
+      const size = it.variant_title || it.size || 'Default';
+      const qty = Number(it.quantity) || 1;
+      return `${title} (${size} x${qty})`;
+    })
+    .join(separator);
+};
+
+const computeMetrics = (orders, fallbackMetrics = {}) => {
+  const valid = orders.filter((o) => String(o.status).toLowerCase() !== 'cancelled');
+  const totalSales = valid.reduce((sum, o) => sum + o.totalAmount, 0);
+  const aov = valid.length > 0 ? totalSales / valid.length : 0;
+  const completedCount = orders.filter((o) => String(o.status).toLowerCase() === 'delivered').length;
+  return {
+    totalSales: orders.length > 0 ? totalSales : (fallbackMetrics.totalSales || 0),
+    aov: orders.length > 0 ? aov : (fallbackMetrics.aov || 0),
+    completedCount: orders.length > 0 ? completedCount : (fallbackMetrics.completedCount || 0)
+  };
+};
 
 /**
  * 1. EXPORT TO EXCEL (.xlsx)
  */
-export const exportSalesReportXLSX = (rawOrders = [], metrics = {}) => {
+export const exportSalesReportXLSX = (rawOrders = [], fallbackMetrics = {}) => {
   const orders = rawOrders.map(normalizeOrder);
+  const metrics = computeMetrics(orders, fallbackMetrics);
   const today = new Date().toISOString().slice(0, 10);
   const filename = `LARO_SPORTS_Sales_Report_${today}.xlsx`;
 
   const rows = [];
 
-  // Title Block
   rows.push(['LARO SPORTS™ — OFFICIAL SALES & REVENUE REPORT']);
   rows.push(['Collection:', 'PAIN STAIN 2025']);
   rows.push(['Exported Date:', new Date().toLocaleString()]);
   rows.push(['Total Orders:', orders.length]);
-  rows.push(['Gross Sales:', `PHP ${formatPhp(metrics.totalSales || 0)}`]);
-  rows.push(['Average Order Value:', `PHP ${formatPhp(metrics.aov || 0)}`]);
-  rows.push(['Completed / Delivered Orders:', metrics.completedCount || 0]);
+  rows.push(['Gross Sales:', `PHP ${formatPhp(metrics.totalSales)}`]);
+  rows.push(['Average Order Value:', `PHP ${formatPhp(metrics.aov)}`]);
+  rows.push(['Completed / Delivered Orders:', metrics.completedCount]);
   rows.push([]);
 
-  // Table Headers
   rows.push([
     'Order #',
     'Date & Time',
@@ -111,35 +134,35 @@ export const exportSalesReportXLSX = (rawOrders = [], metrics = {}) => {
   let grandTotal = 0;
   let totalUnits = 0;
 
-  orders.forEach((o) => {
-    grandTotal += o.totalAmount;
+  if (orders.length === 0) {
+    rows.push(['No orders recorded for the selected scope/filter.', '', '', '', '', '', '', '', '', '', 0, '', '', 0]);
+  } else {
+    orders.forEach((o) => {
+      if (String(o.status).toLowerCase() !== 'cancelled') {
+        grandTotal += o.totalAmount;
+      }
+      const units = o.items.reduce((sum, it) => sum + (Number(it.quantity) || 1), 0);
+      totalUnits += units;
 
-    const itemsSummary = (o.items || [])
-      .map((it) => `${it.title} [Size: ${it.size || 'M'}, Qty: ${it.quantity || 1}]`)
-      .join('; ');
+      rows.push([
+        o.orderNumber,
+        formatDate(o.createdAt),
+        o.customerName,
+        o.customerEmail,
+        o.customerPhone,
+        o.shippingAddress,
+        o.city,
+        o.province,
+        o.postalCode,
+        formatItemsSummary(o.items, '; '),
+        units,
+        String(o.paymentMethod).toUpperCase(),
+        String(o.status).toUpperCase(),
+        o.totalAmount
+      ]);
+    });
+  }
 
-    const units = (o.items || []).reduce((sum, it) => sum + (it.quantity || 1), 0);
-    totalUnits += units;
-
-    rows.push([
-      o.orderNumber,
-      formatDate(o.createdAt),
-      o.customerName,
-      o.customerEmail,
-      o.customerPhone,
-      o.shippingAddress,
-      o.city,
-      o.province,
-      o.postalCode,
-      itemsSummary || 'N/A',
-      units,
-      o.paymentMethod.toUpperCase(),
-      o.status.toUpperCase(),
-      o.totalAmount
-    ]);
-  });
-
-  // Summary Row
   rows.push([]);
   rows.push([
     'TOTAL SUMMARY',
@@ -159,22 +182,21 @@ export const exportSalesReportXLSX = (rawOrders = [], metrics = {}) => {
   ]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
-
   ws['!cols'] = [
-    { wch: 20 }, // Order #
-    { wch: 22 }, // Date
-    { wch: 22 }, // Name
-    { wch: 28 }, // Email
-    { wch: 16 }, // Phone
-    { wch: 32 }, // Address
-    { wch: 18 }, // City
-    { wch: 18 }, // Province
-    { wch: 12 }, // Postal
-    { wch: 42 }, // Items
-    { wch: 12 }, // Units
-    { wch: 18 }, // Payment
-    { wch: 16 }, // Status
-    { wch: 20 }  // Total
+    { wch: 20 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 28 },
+    { wch: 16 },
+    { wch: 32 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 42 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 20 }
   ];
 
   const wb = XLSX.utils.book_new();
@@ -190,8 +212,9 @@ export const exportSalesReportXLSX = (rawOrders = [], metrics = {}) => {
 /**
  * 2. EXPORT TO PDF (.pdf)
  */
-export const exportSalesReportPDF = (rawOrders = [], metrics = {}) => {
+export const exportSalesReportPDF = (rawOrders = [], fallbackMetrics = {}) => {
   const orders = rawOrders.map(normalizeOrder);
+  const metrics = computeMetrics(orders, fallbackMetrics);
   const today = new Date().toISOString().slice(0, 10);
   const filename = `LARO_SPORTS_Sales_Report_${today}.pdf`;
 
@@ -205,12 +228,12 @@ export const exportSalesReportPDF = (rawOrders = [], metrics = {}) => {
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(20);
-  doc.text('LARO SPORTS™', 40, 36);
+  doc.text('LARO SPORTS', 40, 36);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
   doc.setTextColor(180, 180, 180);
-  doc.text('OFFICIAL SALES & REVENUE REPORT — PAIN STAIN 2025', 40, 54);
+  doc.text('OFFICIAL SALES & REVENUE REPORT - PAIN STAIN 2025', 40, 54);
 
   doc.setFontSize(9);
   doc.setTextColor(200, 200, 200);
@@ -225,10 +248,10 @@ export const exportSalesReportPDF = (rawOrders = [], metrics = {}) => {
   const cardWidth = (totalCardsWidth - 30) / 4;
 
   const kpis = [
-    { label: 'TOTAL REVENUE', val: `PHP ${formatPhp(metrics.totalSales || 0)}` },
+    { label: 'TOTAL REVENUE', val: `PHP ${formatPhp(metrics.totalSales)}` },
     { label: 'TOTAL ORDERS', val: `${orders.length} Orders` },
-    { label: 'AVG ORDER VALUE', val: `PHP ${formatPhp(metrics.aov || 0)}` },
-    { label: 'COMPLETED / PAID', val: `${metrics.completedCount || 0} Orders` }
+    { label: 'AVG ORDER VALUE', val: `PHP ${formatPhp(metrics.aov)}` },
+    { label: 'DELIVERED ORDERS', val: `${metrics.completedCount} Orders` }
   ];
 
   kpis.forEach((kpi, idx) => {
@@ -249,23 +272,20 @@ export const exportSalesReportPDF = (rawOrders = [], metrics = {}) => {
     doc.text(kpi.val, x + 10, cardY + 36);
   });
 
-  const tableData = orders.map((o) => {
-    const itemsSummary = (o.items || [])
-      .map((it) => `${it.title} (${it.size || 'M'} x${it.quantity || 1})`)
-      .join(', ');
+  const tableData =
+    orders.length === 0
+      ? [['—', '—', 'No orders recorded for selected scope/filter', '—', '—', '—', 'PHP 0.00']]
+      : orders.map((o) => [
+          o.orderNumber,
+          formatDate(o.createdAt),
+          o.customerName,
+          formatItemsSummary(o.items, ', '),
+          String(o.paymentMethod).toUpperCase(),
+          String(o.status).toUpperCase(),
+          `PHP ${formatPhp(o.totalAmount)}`
+        ]);
 
-    return [
-      o.orderNumber,
-      formatDate(o.createdAt),
-      o.customerName,
-      itemsSummary || 'N/A',
-      o.paymentMethod.toUpperCase(),
-      o.status.toUpperCase(),
-      `PHP ${formatPhp(o.totalAmount)}`
-    ];
-  });
-
-  doc.autoTable({
+  autoTable(doc, {
     startY: 154,
     head: [['Order #', 'Date & Time', 'Customer', 'Items Ordered', 'Payment', 'Status', 'Total Amount']],
     body: tableData,
@@ -301,7 +321,7 @@ export const exportSalesReportPDF = (rawOrders = [], metrics = {}) => {
       const pageH = doc.internal.pageSize.getHeight();
       doc.setFontSize(8);
       doc.setTextColor(140, 140, 140);
-      doc.text('LARO SPORTS™ • Street Culture • WE ONLY COME OUT AT NIGHT', 40, pageH - 20);
+      doc.text('LARO SPORTS - Street Culture - WE ONLY COME OUT AT NIGHT', 40, pageH - 20);
       doc.text(
         `Page ${doc.internal.getNumberOfPages()}`,
         pageWidth - 40,
@@ -317,8 +337,9 @@ export const exportSalesReportPDF = (rawOrders = [], metrics = {}) => {
 /**
  * 3. EXPORT TO WORD (.docx)
  */
-export const exportSalesReportDOCX = async (rawOrders = [], metrics = {}) => {
+export const exportSalesReportDOCX = async (rawOrders = [], fallbackMetrics = {}) => {
   const orders = rawOrders.map(normalizeOrder);
+  const metrics = computeMetrics(orders, fallbackMetrics);
   const today = new Date().toISOString().slice(0, 10);
   const filename = `LARO_SPORTS_Sales_Report_${today}.docx`;
 
@@ -352,7 +373,7 @@ export const exportSalesReportDOCX = async (rawOrders = [], metrics = {}) => {
     new TableRow({
       children: [
         new TableCell({ children: [new Paragraph('Gross Revenue')] }),
-        new TableCell({ children: [new Paragraph({ text: `PHP ${formatPhp(metrics.totalSales || 0)}`, bold: true })] })
+        new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: `PHP ${formatPhp(metrics.totalSales)}`, bold: true })] })] })
       ]
     }),
     new TableRow({
@@ -364,13 +385,13 @@ export const exportSalesReportDOCX = async (rawOrders = [], metrics = {}) => {
     new TableRow({
       children: [
         new TableCell({ children: [new Paragraph('Average Order Value (AOV)')] }),
-        new TableCell({ children: [new Paragraph(`PHP ${formatPhp(metrics.aov || 0)}`)] })
+        new TableCell({ children: [new Paragraph(`PHP ${formatPhp(metrics.aov)}`)] })
       ]
     }),
     new TableRow({
       children: [
-        new TableCell({ children: [new Paragraph('Completed Orders')] }),
-        new TableCell({ children: [new Paragraph(`${metrics.completedCount || 0} Orders`)] })
+        new TableCell({ children: [new Paragraph('Delivered Orders')] }),
+        new TableCell({ children: [new Paragraph(`${metrics.completedCount} Orders`)] })
       ]
     })
   ];
@@ -404,57 +425,72 @@ export const exportSalesReportDOCX = async (rawOrders = [], metrics = {}) => {
     })
   ];
 
-  orders.forEach((o) => {
-    const itemsSummary = (o.items || [])
-      .map((it) => `${it.title} (${it.size || 'M'} x${it.quantity || 1})`)
-      .join('; ');
-
-    const contactSummary = `${o.customerEmail}\n${o.customerPhone}`;
-
+  if (orders.length === 0) {
     orderRows.push(
       new TableRow({
         children: [
+          new TableCell({ borders: cellBorders, children: [new Paragraph('—')] }),
+          new TableCell({ borders: cellBorders, children: [new Paragraph('—')] }),
+          new TableCell({ borders: cellBorders, children: [new Paragraph('No orders recorded for this filter.')] }),
+          new TableCell({ borders: cellBorders, children: [new Paragraph('—')] }),
+          new TableCell({ borders: cellBorders, children: [new Paragraph('—')] }),
+          new TableCell({ borders: cellBorders, children: [new Paragraph('—')] }),
+          new TableCell({ borders: cellBorders, children: [new Paragraph('—')] }),
           new TableCell({
             borders: cellBorders,
-            children: [new Paragraph({ children: [new TextRun({ text: o.orderNumber, bold: true, size: 17 })] })]
-          }),
-          new TableCell({
-            borders: cellBorders,
-            children: [new Paragraph({ children: [new TextRun({ text: formatDate(o.createdAt), size: 17 })] })]
-          }),
-          new TableCell({
-            borders: cellBorders,
-            children: [new Paragraph({ children: [new TextRun({ text: o.customerName, size: 17 })] })]
-          }),
-          new TableCell({
-            borders: cellBorders,
-            children: [new Paragraph({ children: [new TextRun({ text: contactSummary, size: 16 })] })]
-          }),
-          new TableCell({
-            borders: cellBorders,
-            children: [new Paragraph({ children: [new TextRun({ text: itemsSummary || 'N/A', size: 16 })] })]
-          }),
-          new TableCell({
-            borders: cellBorders,
-            children: [new Paragraph({ children: [new TextRun({ text: o.paymentMethod.toUpperCase(), size: 17 })] })]
-          }),
-          new TableCell({
-            borders: cellBorders,
-            children: [new Paragraph({ children: [new TextRun({ text: o.status.toUpperCase(), bold: true, size: 17 })] })]
-          }),
-          new TableCell({
-            borders: cellBorders,
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.RIGHT,
-                children: [new TextRun({ text: `PHP ${formatPhp(o.totalAmount)}`, bold: true, size: 17 })]
-              })
-            ]
+            children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ text: 'PHP 0.00', bold: true })] })]
           })
         ]
       })
     );
-  });
+  } else {
+    orders.forEach((o) => {
+      const contactSummary = `${o.customerEmail} | ${o.customerPhone}`;
+      orderRows.push(
+        new TableRow({
+          children: [
+            new TableCell({
+              borders: cellBorders,
+              children: [new Paragraph({ children: [new TextRun({ text: o.orderNumber, bold: true, size: 17 })] })]
+            }),
+            new TableCell({
+              borders: cellBorders,
+              children: [new Paragraph({ children: [new TextRun({ text: formatDate(o.createdAt), size: 17 })] })]
+            }),
+            new TableCell({
+              borders: cellBorders,
+              children: [new Paragraph({ children: [new TextRun({ text: o.customerName, size: 17 })] })]
+            }),
+            new TableCell({
+              borders: cellBorders,
+              children: [new Paragraph({ children: [new TextRun({ text: contactSummary, size: 16 })] })]
+            }),
+            new TableCell({
+              borders: cellBorders,
+              children: [new Paragraph({ children: [new TextRun({ text: formatItemsSummary(o.items, '; '), size: 16 })] })]
+            }),
+            new TableCell({
+              borders: cellBorders,
+              children: [new Paragraph({ children: [new TextRun({ text: String(o.paymentMethod).toUpperCase(), size: 17 })] })]
+            }),
+            new TableCell({
+              borders: cellBorders,
+              children: [new Paragraph({ children: [new TextRun({ text: String(o.status).toUpperCase(), bold: true, size: 17 })] })]
+            }),
+            new TableCell({
+              borders: cellBorders,
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.RIGHT,
+                  children: [new TextRun({ text: `PHP ${formatPhp(o.totalAmount)}`, bold: true, size: 17 })]
+                })
+              ]
+            })
+          ]
+        })
+      );
+    });
+  }
 
   const doc = new Document({
     sections: [
@@ -486,7 +522,6 @@ export const exportSalesReportDOCX = async (rawOrders = [], metrics = {}) => {
             ]
           }),
           new Paragraph({ text: '' }),
-
           new Paragraph({
             heading: HeadingLevel.HEADING_2,
             children: [new TextRun({ text: 'Executive Performance Summary', bold: true, size: 24 })]
@@ -496,7 +531,6 @@ export const exportSalesReportDOCX = async (rawOrders = [], metrics = {}) => {
             rows: summaryTableRows
           }),
           new Paragraph({ text: '' }),
-
           new Paragraph({
             heading: HeadingLevel.HEADING_2,
             children: [new TextRun({ text: 'Detailed Orders Breakdown', bold: true, size: 24 })]
@@ -505,7 +539,6 @@ export const exportSalesReportDOCX = async (rawOrders = [], metrics = {}) => {
             width: { size: 100, type: WidthType.PERCENTAGE },
             rows: orderRows
           }),
-
           new Paragraph({ text: '' }),
           new Paragraph({
             alignment: AlignmentType.CENTER,

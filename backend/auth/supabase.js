@@ -180,3 +180,22 @@ export async function deleteSupabaseUserByEmail(email) {
     return { error: err?.message || 'Supabase delete skipped' };
   }
 }
+
+export async function createSupabaseUserByAdmin({ email, password, metadata = {} }) {
+  const admin = getSupabaseAdminClient();
+  if (admin) {
+    try {
+      const { data, error } = await admin.auth.admin.createUser({
+        email: String(email || '').trim().toLowerCase(),
+        password,
+        email_confirm: true,
+        user_metadata: metadata
+      });
+      if (error) return { error: error.message };
+      return { user: data.user, provider: 'supabase_admin' };
+    } catch (err) {
+      return { error: err?.message || 'Supabase admin create failed' };
+    }
+  }
+  return await signUpWithSupabase({ email, password, metadata });
+}
